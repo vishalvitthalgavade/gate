@@ -3,6 +3,7 @@ function getTimerNotificationTag(ownerId) {
 }
 
 const notificationVersions = new Map();
+let lastDesktopState = null;
 
 function nextNotificationVersion(tag) {
   const next = (notificationVersions.get(tag) || 0) + 1;
@@ -28,7 +29,13 @@ async function getServiceWorkerRegistration() {
   }
 
   try {
-    return await navigator.serviceWorker.ready;
+    // Wait briefly for an active service worker without hanging indefinitely in dev mode.
+    const existing = await navigator.serviceWorker.getRegistration();
+    if (existing?.active) return existing;
+    return await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((resolve) => window.setTimeout(() => resolve(null), 1200)),
+    ]);
   } catch {
     return null;
   }
@@ -40,6 +47,7 @@ export async function showTimerNotification({
   state,
   ownerId,
   timestamp,
+  canSave = false,
 }) {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") {
     return;
@@ -48,18 +56,23 @@ export async function showTimerNotification({
   const registration = await getServiceWorkerRegistration();
   const tag = getTimerNotificationTag(ownerId);
   const version = nextNotificationVersion(tag);
+  const actions = [
+    state === "running"
+      ? { action: "pause", title: "⏸ Pause" }
+      : { action: "resume", title: "▶ Resume" },
+    canSave
+      ? { action: "save", title: "⏹ Save & Stop" }
+      : { action: "reset", title: "↺ Reset" },
+  ];
+
   const options = {
     body,
     tag,
     icon: "/gate-192.png",
     badge: "/gate-192.png",
-    actions: [
-      state === "running"
-        ? { action: "pause", title: "Pause" }
-        : { action: "resume", title: "Resume" },
-    ],
+    actions,
     renotify: false,
-    requireInteraction: true,
+    requireInteraction: state === "running",
     silent: true,
     timestamp: Number(timestamp) || Date.now(),
     data: { url: "/timer", state, ownerId },
@@ -67,14 +80,10 @@ export async function showTimerNotification({
 
   try {
     if (registration?.showNotification) {
-      // Reuse a stable tag so pause/resume and timer refreshes replace the
-      // existing card instead of producing another notification.
       if (notificationVersions.get(tag) !== version) return;
       try {
         await registration.showNotification(title, options);
       } catch {
-        // Keep the notification usable on platforms that do not expose
-        // notification action buttons.
         const basicOptions = { ...options };
         delete basicOptions.actions;
         await registration.showNotification(title, basicOptions);
@@ -82,15 +91,25 @@ export async function showTimerNotification({
       return;
     }
 
-    // Some desktop browsers expose notifications without a service worker.
-    if (typeof window !== "undefined" && !/iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    // Without a service worker (e.g., dev mode), only notify on state changes
+    // so desktop browsers don't flicker a new toast every few seconds.
+    if (
+      typeof window !== "undefined" &&
+      !/iPhone|iPad|iPod/i.test(navigator.userAgent) &&
+      lastDesktopState !== state
+    ) {
       if (notificationVersions.get(tag) !== version) return;
+      lastDesktopState = state;
       window.__gateTimerNotifications ||= {};
       const previous = window.__gateTimerNotifications[ownerId || "default"];
       previous?.close();
       const windowOptions = { ...options };
       delete windowOptions.actions;
-      window.__gateTimerNotifications[ownerId || "default"] = new Notification(title, windowOptions);
+      const notif = new Notification(title, windowOptions);
+      notif.onclick = () => {
+        window.focus();
+      };
+      window.__gateTimerNotifications[ownerId || "default"] = notif;
     }
   } catch {
     // Notification support varies by browser and installed-app mode.
@@ -100,6 +119,7 @@ export async function showTimerNotification({
 export async function closeTimerNotification(ownerId) {
   const tag = getTimerNotificationTag(ownerId);
   nextNotificationVersion(tag);
+  lastDesktopState = null;
   const registration = await getServiceWorkerRegistration();
   try {
     const notifications = registration?.getNotifications

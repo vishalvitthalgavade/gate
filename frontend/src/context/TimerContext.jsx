@@ -15,6 +15,12 @@ import {
   requestTimerNotificationPermission,
   showTimerNotification,
 } from "../utils/timerNotification";
+import {
+  bindMediaSessionHandlers,
+  clearMediaSessionHandlers,
+  resumeMediaSessionOnGesture,
+  updateMediaSessionState,
+} from "../utils/mediaSessionTimer";
 
 const TimerContext = createContext(null);
 const TimerControlContext = createContext(null);
@@ -22,6 +28,7 @@ const TimerTickContext = createContext(null);
 
 const TIMER_STORAGE_KEY = "gate-timer-state";
 const TIMER_OWNER_KEY = "gate-timer-owner-id";
+const TIMER_PENDING_STOP_KEY = "gate-timer-pending-stop";
 export const MAX_SESSION_SECONDS = 10 * 60 * 60;
 
 function getTimerOwnerId() {
@@ -30,8 +37,9 @@ function getTimerOwnerId() {
     if (existing) return existing;
     const params = new URLSearchParams(window.location.search);
     const notificationOwner = params.get("timerOwner");
+    const timerAction = params.get("timerAction");
     if (
-      (params.get("timerAction") === "pause" || params.get("timerAction") === "resume") &&
+      ["pause", "resume", "save", "reset"].includes(timerAction) &&
       notificationOwner
     ) {
       sessionStorage.setItem(TIMER_OWNER_KEY, notificationOwner);
@@ -87,6 +95,38 @@ function persistTimer(state) {
       TIMER_STORAGE_KEY,
       JSON.stringify(state)
     );
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function setPendingServerStop(userId, ownerId) {
+  try {
+    localStorage.setItem(
+      TIMER_PENDING_STOP_KEY,
+      JSON.stringify({ userId, ownerId, at: Date.now() })
+    );
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function getPendingServerStop(userId, ownerId) {
+  try {
+    const raw = localStorage.getItem(TIMER_PENDING_STOP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.userId && parsed.userId !== userId) return null;
+    if (parsed?.ownerId && parsed.ownerId !== ownerId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function clearPendingServerStop() {
+  try {
+    localStorage.removeItem(TIMER_PENDING_STOP_KEY);
   } catch {
     // Ignore storage failures.
   }
@@ -291,7 +331,7 @@ export function TimerProvider({ children }) {
   if (!notificationLaunchActionRef.current) {
     const params = new URLSearchParams(window.location.search);
     const action = params.get("timerAction");
-    if (action === "pause" || action === "resume") {
+    if (["pause", "resume", "save", "reset"].includes(action)) {
       notificationLaunchActionRef.current = {
         action,
         ownerId: params.get("timerOwner"),
@@ -309,7 +349,13 @@ export function TimerProvider({ children }) {
   const initRef = useRef(null);
 
   if (initRef.current === null) {
-    const savedState = userId ? loadSavedTimer(userId, timerOwnerIdRef.current) : null;
+    const hasPendingStop = userId
+      ? Boolean(getPendingServerStop(userId, timerOwnerIdRef.current))
+      : false;
+    const savedState =
+      userId && !hasPendingStop
+        ? loadSavedTimer(userId, timerOwnerIdRef.current)
+        : null;
 
     initRef.current = {
       saved: savedState,
@@ -412,6 +458,7 @@ export function TimerProvider({ children }) {
   const pomodoroSecondsRef = useRef(pomodoroSeconds);
   const restoredRef = useRef(false);
   const simpleStartInFlightRef = useRef(false);
+  const timerEpochRef = useRef(0);
   const autoSaveInFlightRef = useRef(null);
   const timerChannelRef = useRef(null);
 
@@ -429,10 +476,11 @@ export function TimerProvider({ children }) {
   pomodoroSecondsRef.current = pomodoroSeconds;
 
   const activeStudyRequest = useCallback(
-    async (endpoint, body = {}, method = "POST") => {
+    async (endpoint, body = {}, method = "POST", extraOptions = {}) => {
       try {
         const requestOptions = {
           method,
+          ...extraOptions,
         };
 
         if (method !== "GET") {
@@ -515,6 +563,9 @@ export function TimerProvider({ children }) {
         topic: selectedTopicRef.current || "No topic",
         type: "Regular Timer",
         accumulatedSeconds: simpleBaseRef.current,
+        startedAt: simpleSessionStartedAtRef.current
+          ? new Date(simpleSessionStartedAtRef.current).toISOString()
+          : null,
         ownerId: timerOwnerIdRef.current,
         ownerLabel: timerOwnerLabelRef.current,
       }
@@ -535,6 +586,9 @@ export function TimerProvider({ children }) {
         topic: selectedTopicRef.current || "No topic",
         type: "Pomodoro",
         accumulatedSeconds: getPomodoroElapsedSeconds(),
+        startedAt: pomodoroSessionStartedAtRef.current
+          ? new Date(pomodoroSessionStartedAtRef.current).toISOString()
+          : null,
         ownerId: timerOwnerIdRef.current,
         ownerLabel: timerOwnerLabelRef.current,
       }
@@ -555,6 +609,8 @@ export function TimerProvider({ children }) {
       return;
     }
 
+    const epoch = timerEpochRef.current;
+
     if (simpleRunningRef.current) {
       const result = await activeStudyRequest(
         "/sessions/active/heartbeat",
@@ -568,12 +624,10 @@ export function TimerProvider({ children }) {
         }
       );
 
-      /*
-       * The server has no record of this timer (it may
-       * have failed to register earlier, or been cleared
-       * server-side). Recreate it so future refreshes and
-       * the leaderboard stay accurate.
-       */
+      if (timerEpochRef.current !== epoch) {
+        return;
+      }
+
       if (!result.ok && result.status === 409 && result.data?.code === "MAX_SESSION_DURATION_EXCEEDED") {
         autoResetExceededTimerRef.current?.(false);
         return;
@@ -612,6 +666,14 @@ export function TimerProvider({ children }) {
         }
       );
 
+      if (timerEpochRef.current !== epoch) {
+        return;
+      }
+
+      if (!result.ok && result.status === 409 && result.data?.code === "MAX_SESSION_DURATION_EXCEEDED") {
+        autoResetExceededTimerRef.current?.(false);
+        return;
+      }
       if (!result.ok && result.status === 409 && result.data?.code === "TIMER_OWNERSHIP_LOST") {
         setPomodoroRunning(false);
         pomodoroEndAtRef.current = null;
@@ -634,10 +696,15 @@ export function TimerProvider({ children }) {
 
   const pauseActiveStudy = useCallback(
     async (seconds) => {
-      await activeStudyRequest("/sessions/active/pause", {
-        accumulatedSeconds: seconds,
-        ownerId: timerOwnerIdRef.current,
-      });
+      await activeStudyRequest(
+        "/sessions/active/pause",
+        {
+          accumulatedSeconds: seconds,
+          ownerId: timerOwnerIdRef.current,
+        },
+        "POST",
+        { keepalive: true }
+      );
     },
     [activeStudyRequest]
   );
@@ -646,16 +713,25 @@ export function TimerProvider({ children }) {
     const clientId = crypto?.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const subject = selectedSubjectRef.current || "No subject";
     const topic = selectedTopicRef.current || "No topic";
-    const result = await activeStudyRequest("/sessions/active/stop", {
-      ownerId: timerOwnerIdRef.current,
-      saveSession: save,
-      duration,
-      type,
-      subject,
-      topic,
-      startedAt,
-      clientId,
-    });
+    const result = await activeStudyRequest(
+      "/sessions/active/stop",
+      {
+        ownerId: timerOwnerIdRef.current,
+        saveSession: save,
+        duration,
+        type,
+        subject,
+        topic,
+        startedAt,
+        clientId,
+      },
+      "POST",
+      { keepalive: true }
+    );
+
+    if (result.ok || result.status === 404) {
+      clearPendingServerStop();
+    }
 
     // Preserve completed time locally when a transient stop failure prevents
     // the server from saving it. Reusing the request id makes retry safe.
@@ -686,6 +762,52 @@ export function TimerProvider({ children }) {
     return result;
   }, [activeStudyRequest, addSession]);
 
+  const persistSnapshotNow = useCallback(
+    (overrides = {}) => {
+      if (!userId) return;
+      persistTimer({
+        userId,
+        ownerId: timerOwnerIdRef.current,
+        timerMode: overrides.timerMode ?? timerModeRef.current,
+        selectedSubject: overrides.selectedSubject ?? selectedSubjectRef.current,
+        selectedTopic: overrides.selectedTopic ?? selectedTopicRef.current,
+        simpleSeconds: overrides.simpleSeconds ?? simpleSecondsRef.current,
+        simpleRunning: overrides.simpleRunning ?? simpleRunningRef.current,
+        pomodoroMode: overrides.pomodoroMode ?? pomodoroModeRef.current,
+        pomodoroSeconds: overrides.pomodoroSeconds ?? pomodoroSecondsRef.current,
+        pomodoroRunning: overrides.pomodoroRunning ?? pomodoroRunningRef.current,
+        completedPomodoros:
+          overrides.completedPomodoros ?? completedPomodorosRef.current,
+        simpleBase: overrides.simpleBase ?? simpleBaseRef.current,
+        simpleStartedAt:
+          overrides.simpleStartedAt !== undefined
+            ? overrides.simpleStartedAt
+            : simpleStartedAtRef.current,
+        simpleSessionStartedAt:
+          overrides.simpleSessionStartedAt !== undefined
+            ? overrides.simpleSessionStartedAt
+            : simpleSessionStartedAtRef.current,
+        simplePausedAt:
+          overrides.simplePausedAt !== undefined
+            ? overrides.simplePausedAt
+            : simplePausedAtRef.current,
+        pomodoroEndAt:
+          overrides.pomodoroEndAt !== undefined
+            ? overrides.pomodoroEndAt
+            : pomodoroEndAtRef.current,
+        pomodoroSessionStartedAt:
+          overrides.pomodoroSessionStartedAt !== undefined
+            ? overrides.pomodoroSessionStartedAt
+            : pomodoroSessionStartedAtRef.current,
+        pomodoroPausedAt:
+          overrides.pomodoroPausedAt !== undefined
+            ? overrides.pomodoroPausedAt
+            : pomodoroPausedAtRef.current,
+      });
+    },
+    [userId]
+  );
+
   const startSimpleTimer = useCallback(async () => {
     if (autoSaveInFlightRef.current) {
       try {
@@ -703,27 +825,23 @@ export function TimerProvider({ children }) {
       return;
     }
 
+    clearPendingServerStop();
+
     // This runs directly from the Start gesture so browsers can show the
     // notification permission prompt before the app is backgrounded.
     void requestTimerNotificationPermission().then((allowed) => {
       if (allowed) setTimerNotificationsAllowed(true);
     });
 
-    /*
-     * Start the local clock immediately. The API registration happens in
-     * parallel so network latency is not visible as a delay after pressing
-     * Start. If registration fails, roll the local start back.
-     */
     const base = simpleBaseRef.current;
     const startedAt = Date.now();
+    const startEpoch = ++timerEpochRef.current;
 
-    // Mark registration as in-flight so the one-time server reconciliation
-    // cannot race this first Start click and interpret its own pending
-    // registration as a failed timer.
     simpleStartInFlightRef.current = true;
 
     simpleBaseRef.current = base;
     simpleStartedAtRef.current = startedAt;
+    simpleRunningRef.current = true;
     setSimplePausedAt(null);
     if (!simpleSessionStartedAtRef.current) {
       simpleSessionStartedAtRef.current = startedAt;
@@ -732,24 +850,41 @@ export function TimerProvider({ children }) {
     setTimerNotificationActive(true);
     setSimpleRunning(true);
 
+    persistSnapshotNow({
+      timerMode: "simple",
+      simpleRunning: true,
+      simpleSeconds: base,
+      simpleBase: base,
+      simpleStartedAt: startedAt,
+      simpleSessionStartedAt: simpleSessionStartedAtRef.current,
+      simplePausedAt: null,
+    });
+
     try {
       let result = await startActiveSimpleStudy();
 
-      /*
-       * The very first request right after opening the app (waking a
-       * sleepy connection, a token that just needed a silent refresh,
-       * a brief network hiccup) is the one most likely to fail once.
-       * A genuine conflict (409, someone/something else already owns
-       * the timer) won't succeed on a second try, so only retry other,
-       * transient failures - and only once - before rolling the
-       * optimistic UI back. This avoids the timer flicking on and
-       * immediately back off on that first attempt.
-       */
+      if (timerEpochRef.current !== startEpoch) {
+        if (result.ok) {
+          void stopActiveStudy({ save: false });
+        }
+        return false;
+      }
+
       if (!result.ok && result.status !== 409) {
         await new Promise((resolve) => window.setTimeout(resolve, 800));
+        if (timerEpochRef.current !== startEpoch) {
+          return false;
+        }
         if (simpleRunningRef.current) {
           result = await startActiveSimpleStudy();
         }
+      }
+
+      if (timerEpochRef.current !== startEpoch) {
+        if (result.ok) {
+          void stopActiveStudy({ save: false });
+        }
+        return false;
       }
 
       if (!result.ok) {
@@ -759,10 +894,17 @@ export function TimerProvider({ children }) {
         );
         simpleBaseRef.current = currentElapsed;
         simpleStartedAtRef.current = null;
+        simpleRunningRef.current = false;
         setSimpleSeconds(currentElapsed);
         setSimpleRunning(false);
         setTimerNotificationActive(false);
         void closeTimerNotification(timerOwnerIdRef.current);
+        persistSnapshotNow({
+          simpleRunning: false,
+          simpleSeconds: currentElapsed,
+          simpleBase: currentElapsed,
+          simpleStartedAt: null,
+        });
         return false;
       }
 
@@ -770,7 +912,7 @@ export function TimerProvider({ children }) {
     } finally {
       simpleStartInFlightRef.current = false;
     }
-  }, [startActiveSimpleStudy]);
+  }, [persistSnapshotNow, startActiveSimpleStudy, stopActiveStudy]);
 
   const pauseSimpleTimer = useCallback(() => {
     if (!simpleRunningRef.current) {
@@ -778,26 +920,37 @@ export function TimerProvider({ children }) {
     }
 
     const elapsed = getSimpleElapsedSeconds();
+    const pausedAt = Date.now();
     simpleBaseRef.current = elapsed;
     simpleStartedAtRef.current = null;
+    simpleRunningRef.current = false;
 
     setSimpleSeconds(elapsed);
     setSimpleRunning(false);
-    setSimplePausedAt(Date.now());
-    pauseActiveStudy(elapsed);
-  }, [getSimpleElapsedSeconds, pauseActiveStudy]);
+    setSimplePausedAt(pausedAt);
+    persistSnapshotNow({
+      simpleRunning: false,
+      simpleSeconds: elapsed,
+      simpleBase: elapsed,
+      simpleStartedAt: null,
+      simplePausedAt: pausedAt,
+    });
+    void pauseActiveStudy(elapsed);
+  }, [getSimpleElapsedSeconds, pauseActiveStudy, persistSnapshotNow]);
 
   const stopSimpleTimer = useCallback(async () => {
     if (!simpleRunningRef.current && !simpleSessionStartedAtRef.current) {
       return;
     }
 
+    timerEpochRef.current += 1;
     const finalSeconds = simpleRunningRef.current
       ? getSimpleElapsedSeconds()
       : simpleBaseRef.current;
 
     const sessionStartedAt = simpleSessionStartedAtRef.current;
     simpleSessionStartedAtRef.current = null;
+    simpleRunningRef.current = false;
     setSimplePausedAt(null);
     setTimerNotificationActive(false);
     void closeTimerNotification(timerOwnerIdRef.current);
@@ -805,6 +958,15 @@ export function TimerProvider({ children }) {
     simpleStartedAtRef.current = null;
     simpleBaseRef.current = 0;
     setSimpleSeconds(0);
+    setPendingServerStop(userId, timerOwnerIdRef.current);
+    persistSnapshotNow({
+      simpleRunning: false,
+      simpleSeconds: 0,
+      simpleBase: 0,
+      simpleStartedAt: null,
+      simpleSessionStartedAt: null,
+      simplePausedAt: null,
+    });
     const stopResult = await stopActiveStudy({
       save: true,
       duration: finalSeconds,
@@ -815,24 +977,39 @@ export function TimerProvider({ children }) {
     });
     if (stopResult?.ok) await refreshFromServer();
     return stopResult;
-  }, [getSimpleElapsedSeconds, refreshFromServer, stopActiveStudy]);
+  }, [getSimpleElapsedSeconds, persistSnapshotNow, refreshFromServer, stopActiveStudy, userId]);
 
   const resetSimpleTimer = useCallback(() => {
+    timerEpochRef.current += 1;
+    simpleStartInFlightRef.current = false;
     setTimerNotificationActive(false);
     void closeTimerNotification(timerOwnerIdRef.current);
+    simpleRunningRef.current = false;
     setSimpleRunning(false);
     simpleStartedAtRef.current = null;
     simpleSessionStartedAtRef.current = null;
     setSimplePausedAt(null);
     simpleBaseRef.current = 0;
     setSimpleSeconds(0);
-    stopActiveStudy({ save: false });
-  }, [stopActiveStudy]);
+    setPendingServerStop(userId, timerOwnerIdRef.current);
+    persistSnapshotNow({
+      simpleRunning: false,
+      simpleSeconds: 0,
+      simpleBase: 0,
+      simpleStartedAt: null,
+      simpleSessionStartedAt: null,
+      simplePausedAt: null,
+    });
+    void stopActiveStudy({ save: false });
+  }, [persistSnapshotNow, stopActiveStudy, userId]);
 
   const autoResetExceededTimer = useCallback(
     (notifyServer = true) => {
+      timerEpochRef.current += 1;
+      simpleStartInFlightRef.current = false;
       setTimerNotificationActive(false);
       void closeTimerNotification(timerOwnerIdRef.current);
+      simpleRunningRef.current = false;
       setSimpleRunning(false);
       simpleStartedAtRef.current = null;
       simpleSessionStartedAtRef.current = null;
@@ -841,10 +1018,23 @@ export function TimerProvider({ children }) {
       setSimpleSeconds(0);
       setAutoResetNotice(true);
       if (notifyServer) {
+        setPendingServerStop(userId, timerOwnerIdRef.current);
+      } else {
+        clearPendingServerStop();
+      }
+      persistSnapshotNow({
+        simpleRunning: false,
+        simpleSeconds: 0,
+        simpleBase: 0,
+        simpleStartedAt: null,
+        simpleSessionStartedAt: null,
+        simplePausedAt: null,
+      });
+      if (notifyServer) {
         void stopActiveStudy({ save: false });
       }
     },
-    [stopActiveStudy]
+    [persistSnapshotNow, stopActiveStudy, userId]
   );
 
   const autoResetExceededTimerRef = useRef(autoResetExceededTimer);
@@ -867,27 +1057,48 @@ export function TimerProvider({ children }) {
       return;
     }
 
+    clearPendingServerStop();
+    const startEpoch = ++timerEpochRef.current;
+
     void requestTimerNotificationPermission().then((allowed) => {
       if (allowed) setTimerNotificationsAllowed(true);
     });
-
-    if (pomodoroModeRef.current === "study") {
-      const result = await startActivePomodoroStudy();
-      if (!result.ok) return false;
-    }
-
-    pomodoroEndAtRef.current = Date.now() + pomodoroSecondsRef.current * 1000;
 
     if (pomodoroModeRef.current === "study" && !pomodoroSessionStartedAtRef.current) {
       pomodoroSessionStartedAtRef.current = Date.now();
     }
 
+    if (pomodoroModeRef.current === "study") {
+      const result = await startActivePomodoroStudy();
+      if (timerEpochRef.current !== startEpoch) {
+        if (result.ok) {
+          void stopActiveStudy({ save: false });
+        }
+        return false;
+      }
+      if (!result.ok) {
+        pomodoroSessionStartedAtRef.current = null;
+        return false;
+      }
+    }
+
+    const endAt = Date.now() + pomodoroSecondsRef.current * 1000;
+    pomodoroEndAtRef.current = endAt;
+    pomodoroRunningRef.current = true;
+
     setTimerMode("pomodoro");
     setPomodoroPausedAt(null);
     setTimerNotificationActive(true);
     setPomodoroRunning(true);
+    persistSnapshotNow({
+      timerMode: "pomodoro",
+      pomodoroRunning: true,
+      pomodoroEndAt: endAt,
+      pomodoroSessionStartedAt: pomodoroSessionStartedAtRef.current,
+      pomodoroPausedAt: null,
+    });
     return true;
-  }, [startActivePomodoroStudy]);
+  }, [persistSnapshotNow, startActivePomodoroStudy, stopActiveStudy]);
 
   const pausePomodoro = useCallback(() => {
     if (!pomodoroRunningRef.current) {
@@ -901,30 +1112,50 @@ export function TimerProvider({ children }) {
           1000
       )
     );
+    const pausedAt = Date.now();
 
     pomodoroEndAtRef.current = null;
+    pomodoroRunningRef.current = false;
     setPomodoroSeconds(remaining);
     setPomodoroRunning(false);
-    setPomodoroPausedAt(Date.now());
+    setPomodoroPausedAt(pausedAt);
+    persistSnapshotNow({
+      pomodoroRunning: false,
+      pomodoroSeconds: remaining,
+      pomodoroEndAt: null,
+      pomodoroPausedAt: pausedAt,
+    });
 
     if (pomodoroModeRef.current === "study") {
-      pauseActiveStudy(
+      void pauseActiveStudy(
         Math.max(0, pomodoroSettings.study * 60 - remaining)
       );
     }
-  }, [pauseActiveStudy, pomodoroSettings.study]);
+  }, [pauseActiveStudy, persistSnapshotNow, pomodoroSettings.study]);
 
   const resetPomodoro = useCallback(() => {
+    timerEpochRef.current += 1;
     setTimerNotificationActive(false);
     void closeTimerNotification(timerOwnerIdRef.current);
+    pomodoroRunningRef.current = false;
     setPomodoroRunning(false);
     pomodoroEndAtRef.current = null;
     pomodoroSessionStartedAtRef.current = null;
     setPomodoroPausedAt(null);
     setPomodoroMode("study");
-    setPomodoroSeconds(pomodoroSettings.study * 60);
-    stopActiveStudy({ save: false });
-  }, [pomodoroSettings.study, stopActiveStudy]);
+    const defaultSeconds = pomodoroSettings.study * 60;
+    setPomodoroSeconds(defaultSeconds);
+    setPendingServerStop(userId, timerOwnerIdRef.current);
+    persistSnapshotNow({
+      pomodoroMode: "study",
+      pomodoroRunning: false,
+      pomodoroSeconds: defaultSeconds,
+      pomodoroEndAt: null,
+      pomodoroSessionStartedAt: null,
+      pomodoroPausedAt: null,
+    });
+    void stopActiveStudy({ save: false });
+  }, [persistSnapshotNow, pomodoroSettings.study, stopActiveStudy, userId]);
 
   const completePomodoro = useCallback(async () => {
     setTimerNotificationActive(false);
@@ -977,19 +1208,39 @@ export function TimerProvider({ children }) {
   completePomodoroRef.current = completePomodoro;
 
   const skipPomodoro = useCallback(() => {
+    timerEpochRef.current += 1;
+    pomodoroRunningRef.current = false;
     setPomodoroRunning(false);
+    setPomodoroPausedAt(null);
     pomodoroEndAtRef.current = null;
 
     if (pomodoroModeRef.current === "study") {
-      stopActiveStudy();
+      void stopActiveStudy({ save: false });
       pomodoroSessionStartedAtRef.current = null;
+      const nextSeconds = pomodoroSettings.shortBreak * 60;
       setPomodoroMode("shortBreak");
-      setPomodoroSeconds(pomodoroSettings.shortBreak * 60);
+      setPomodoroSeconds(nextSeconds);
+      persistSnapshotNow({
+        pomodoroMode: "shortBreak",
+        pomodoroRunning: false,
+        pomodoroSeconds: nextSeconds,
+        pomodoroEndAt: null,
+        pomodoroSessionStartedAt: null,
+        pomodoroPausedAt: null,
+      });
     } else {
+      const nextSeconds = pomodoroSettings.study * 60;
       setPomodoroMode("study");
-      setPomodoroSeconds(pomodoroSettings.study * 60);
+      setPomodoroSeconds(nextSeconds);
+      persistSnapshotNow({
+        pomodoroMode: "study",
+        pomodoroRunning: false,
+        pomodoroSeconds: nextSeconds,
+        pomodoroEndAt: null,
+        pomodoroPausedAt: null,
+      });
     }
-  }, [pomodoroSettings.shortBreak, pomodoroSettings.study, stopActiveStudy]);
+  }, [persistSnapshotNow, pomodoroSettings.shortBreak, pomodoroSettings.study, stopActiveStudy]);
 
   // Auto-save a session only after it has remained paused for five minutes.
   // Resuming clears the pause timestamp and cancels the pending timeout.
@@ -1216,10 +1467,137 @@ export function TimerProvider({ children }) {
     return () => window.clearInterval(interval);
   }, [pomodoroRunning]);
 
-  // Keep one persistent notification visible while a timer is running or
-  // paused. The timer itself is calculated from timestamps, so its display
-  // remains accurate across background timer throttling whenever the browser
-  // allows these notification refreshes to run.
+  // Music-player-style lock screen & notification shade controls via MediaSession
+  // + enhanced Service Worker Notification with Pause / Resume / Save / Reset.
+  useEffect(() => {
+    const isActive = timerNotificationActive || simpleRunning || pomodoroRunning;
+
+    if (!isActive) {
+      updateMediaSessionState({ active: false });
+      return undefined;
+    }
+
+    const syncMediaSession = () => {
+      const isPomodoro = timerModeRef.current === "pomodoro";
+      const running = isPomodoro
+        ? pomodoroRunningRef.current
+        : simpleRunningRef.current;
+      const isPomodoroBreak = isPomodoro && pomodoroModeRef.current !== "study";
+      const phaseTotal =
+        pomodoroModeRef.current === "study"
+          ? pomodoroSettings.study * 60
+          : pomodoroModeRef.current === "shortBreak"
+            ? pomodoroSettings.shortBreak * 60
+            : pomodoroSettings.longBreak * 60;
+      const elapsedSeconds = isPomodoroBreak
+        ? Math.max(
+            0,
+            phaseTotal -
+              (running && pomodoroEndAtRef.current
+                ? Math.max(0, Math.ceil((pomodoroEndAtRef.current - Date.now()) / 1000))
+                : pomodoroSecondsRef.current)
+          )
+        : isPomodoro
+          ? getPomodoroElapsedSeconds()
+          : running
+            ? getSimpleElapsedSeconds()
+            : simpleBaseRef.current;
+      const remainingSeconds = isPomodoro
+        ? running && pomodoroEndAtRef.current
+          ? Math.max(0, Math.ceil((pomodoroEndAtRef.current - Date.now()) / 1000))
+          : pomodoroSecondsRef.current
+        : 0;
+      const subject = getNotificationLabel(selectedSubjectRef.current);
+      const topic = getNotificationLabel(selectedTopicRef.current);
+      const studyLabel = truncateNotificationLabel(
+        [subject, topic].filter(Boolean).join(" · ")
+      );
+      const modeLabel = isPomodoro
+        ? pomodoroModeRef.current === "study"
+          ? "Pomodoro Focus"
+          : pomodoroModeRef.current === "shortBreak"
+            ? "Short Break"
+            : "Long Break"
+        : "Study Timer";
+      const statusPrefix = !running
+        ? "⏸ Paused"
+        : isPomodoroBreak
+          ? "☕ On Break"
+          : "▶ Studying";
+      const timeLabel = isPomodoro
+        ? `${formatNotificationTime(remainingSeconds)} left`
+        : `${formatNotificationTime(elapsedSeconds)} elapsed`;
+
+      updateMediaSessionState({
+        active: true,
+        running,
+        title: studyLabel ? `${statusPrefix} · ${studyLabel}` : `${statusPrefix} · ${modeLabel}`,
+        artist: `${modeLabel} · ${timeLabel}`,
+        durationSeconds: isPomodoro ? phaseTotal : MAX_SESSION_SECONDS,
+        positionSeconds: elapsedSeconds,
+      });
+    };
+
+    syncMediaSession();
+    const isRunningNow = timerMode === "pomodoro" ? pomodoroRunning : simpleRunning;
+    if (!isRunningNow) return undefined;
+
+    const mediaInterval = window.setInterval(syncMediaSession, 1000);
+    return () => window.clearInterval(mediaInterval);
+  }, [
+    getPomodoroElapsedSeconds,
+    getSimpleElapsedSeconds,
+    pomodoroMode,
+    pomodoroRunning,
+    pomodoroSettings.longBreak,
+    pomodoroSettings.shortBreak,
+    pomodoroSettings.study,
+    selectedSubject,
+    selectedTopic,
+    simpleRunning,
+    timerMode,
+    timerNotificationActive,
+  ]);
+
+  // Bind hardware/notification-shade MediaSession Play / Pause / Stop buttons.
+  useEffect(() => {
+    bindMediaSessionHandlers({
+      onPlay: () => {
+        if (timerModeRef.current === "simple") void startSimpleTimer();
+        else void startPomodoro();
+      },
+      onPause: () => {
+        if (timerModeRef.current === "simple") pauseSimpleTimer();
+        else pausePomodoro();
+      },
+      onStop: () => {
+        if (timerModeRef.current === "simple") resetSimpleTimer();
+        else resetPomodoro();
+      },
+    });
+
+    const handleGesture = () => {
+      if (simpleRunningRef.current || pomodoroRunningRef.current) {
+        resumeMediaSessionOnGesture();
+      }
+    };
+
+    window.addEventListener("pointerdown", handleGesture, { passive: true });
+    window.addEventListener("keydown", handleGesture, { passive: true });
+
+    return () => {
+      clearMediaSessionHandlers();
+      window.removeEventListener("pointerdown", handleGesture);
+      window.removeEventListener("keydown", handleGesture);
+    };
+  }, [
+    pausePomodoro,
+    pauseSimpleTimer,
+    resetPomodoro,
+    resetSimpleTimer,
+    startPomodoro,
+    startSimpleTimer,
+  ]);
   useEffect(() => {
     if (!timerNotificationActive || !timerNotificationsAllowed) {
       return undefined;
@@ -1247,22 +1625,26 @@ export function TimerProvider({ children }) {
       const studyLabel = truncateNotificationLabel(
         [subject, topic].filter(Boolean).join(" · ")
       );
-      const status = !running
-        ? "Paused"
-        : isPomodoro && pomodoroModeRef.current !== "study"
-          ? "On break"
-          : "Studying";
+      const statusTitle = !running
+        ? "⏸ GATE CSE · Paused"
+        : isPomodoroBreak
+          ? "☕ GATE CSE · On Break"
+          : isPomodoro
+            ? "🎯 GATE CSE · Focus"
+            : "⏱ GATE CSE · Studying";
       const state = running ? "running" : "paused";
       const sessionStartedAt = isPomodoro
         ? pomodoroSessionStartedAtRef.current
         : simpleSessionStartedAtRef.current;
+      const canSave = !isPomodoro && totalSeconds > 0;
 
       void showTimerNotification({
-        title: "GATE CSE Study Timer",
-        body: `${status}${studyLabel ? ` · ${studyLabel}` : ""}\n${isPomodoroBreak ? "Remaining" : "Elapsed"} ${formatNotificationTime(totalSeconds)}`,
+        title: statusTitle,
+        body: `${studyLabel || (isPomodoro ? "Pomodoro Session" : "Study Session")}\n${isPomodoroBreak ? "Remaining" : "Elapsed"}: ${formatNotificationTime(totalSeconds)}`,
         state,
         ownerId: timerOwnerIdRef.current,
         timestamp: sessionStartedAt,
+        canSave,
       });
     };
 
@@ -1296,7 +1678,10 @@ export function TimerProvider({ children }) {
     const applyNotificationAction = (action, ownerId) => {
       if (ownerId && ownerId !== timerOwnerIdRef.current) return;
       setNotificationActionSequence((sequence) => sequence + 1);
-      navigateToTimer();
+
+      if (action === "open" || action === "save") {
+        navigateToTimer();
+      }
 
       if (action === "pause") {
         if (timerModeRef.current === "simple") pauseSimpleTimer();
@@ -1304,6 +1689,11 @@ export function TimerProvider({ children }) {
       } else if (action === "resume") {
         if (timerModeRef.current === "simple") void startSimpleTimer();
         else void startPomodoro();
+      } else if (action === "save") {
+        if (timerModeRef.current === "simple") void stopSimpleTimer();
+      } else if (action === "reset") {
+        if (timerModeRef.current === "simple") resetSimpleTimer();
+        else resetPomodoro();
       }
     };
 
@@ -1328,9 +1718,12 @@ export function TimerProvider({ children }) {
   }, [
     pausePomodoro,
     pauseSimpleTimer,
+    resetPomodoro,
+    resetSimpleTimer,
     restoring,
     startPomodoro,
     startSimpleTimer,
+    stopSimpleTimer,
     setNotificationActionSequence,
   ]);
 
@@ -1486,12 +1879,33 @@ export function TimerProvider({ children }) {
     restoredRef.current = true;
 
     async function reconcileWithServer() {
+      const reconcileEpoch = timerEpochRef.current;
       try {
+        const pendingStop = getPendingServerStop(
+          userId,
+          timerOwnerIdRef.current
+        );
+
+        if (pendingStop) {
+          // A reset or stop occurred right before page reload; ensure the server
+          // clears any stale active timer instead of reviving it.
+          await stopActiveStudy({ save: false });
+          if (timerEpochRef.current !== reconcileEpoch) {
+            return;
+          }
+          clearPendingServerStop();
+          return;
+        }
+
         const result = await activeStudyRequest(
           "/sessions/active",
           {},
           "GET"
         );
+
+        if (timerEpochRef.current !== reconcileEpoch) {
+          return;
+        }
 
         if (!result.ok) {
           // Server unreachable right now (cold start,
@@ -1500,22 +1914,28 @@ export function TimerProvider({ children }) {
           // the server in the background.
           if (simpleRunningRef.current && !simpleStartInFlightRef.current) {
             const retry = await startActiveSimpleStudy();
-            if (!retry.ok) setSimpleRunning(false);
+            if (!retry.ok && timerEpochRef.current === reconcileEpoch) {
+              setSimpleRunning(false);
+            }
           } else if (
             pomodoroRunningRef.current &&
             pomodoroModeRef.current === "study"
           ) {
             const retry = await startActivePomodoroStudy();
-            if (!retry.ok) setPomodoroRunning(false);
+            if (!retry.ok && timerEpochRef.current === reconcileEpoch) {
+              setPomodoroRunning(false);
+            }
           }
 
           return;
         }
 
-        // A manual Start click may have registered locally while this
-        // initial GET was in flight. Let that registration finish rather
-        // than overwriting/stopping the freshly started timer.
-        if (simpleStartInFlightRef.current) {
+        // A manual Start/Reset click may have occurred while this initial GET
+        // was in flight. Let that newer action win.
+        if (
+          simpleStartInFlightRef.current ||
+          timerEpochRef.current !== reconcileEpoch
+        ) {
           return;
         }
 
@@ -1571,9 +1991,17 @@ export function TimerProvider({ children }) {
               : activeStudy.topic || ""
           );
 
+          const serverStartedAtMs = activeStudy.startedAt
+            ? new Date(activeStudy.startedAt).getTime()
+            : Date.now();
+          const serverPausedAtMs = activeStudy.pausedAt
+            ? new Date(activeStudy.pausedAt).getTime()
+            : Date.now();
+
           if (activeStudy.type === "Pomodoro") {
             setTimerMode("pomodoro");
             setPomodoroMode("study");
+            pomodoroSessionStartedAtRef.current = serverStartedAtMs;
 
             const remaining = Math.max(
               0,
@@ -1585,10 +2013,14 @@ export function TimerProvider({ children }) {
             if (activeStudy.isRunning && remaining > 0) {
               pomodoroEndAtRef.current =
                 Date.now() + remaining * 1000;
+              setPomodoroPausedAt(null);
               setPomodoroRunning(true);
+              setTimerNotificationActive(true);
             } else {
               pomodoroEndAtRef.current = null;
+              setPomodoroPausedAt(serverPausedAtMs);
               setPomodoroRunning(false);
+              setTimerNotificationActive(remaining > 0);
 
               if (remaining <= 0) {
                 completePomodoroRef.current();
@@ -1597,14 +2029,19 @@ export function TimerProvider({ children }) {
           } else {
             setTimerMode("simple");
             simpleBaseRef.current = elapsed;
+            simpleSessionStartedAtRef.current = serverStartedAtMs;
             setSimpleSeconds(elapsed);
 
             if (activeStudy.isRunning) {
               simpleStartedAtRef.current = Date.now();
+              setSimplePausedAt(null);
               setSimpleRunning(true);
+              setTimerNotificationActive(true);
             } else {
               simpleStartedAtRef.current = null;
+              setSimplePausedAt(serverPausedAtMs);
               setSimpleRunning(false);
+              setTimerNotificationActive(elapsed > 0);
             }
           }
 
@@ -1617,13 +2054,17 @@ export function TimerProvider({ children }) {
         // isn't lost on the next refresh.
         if (simpleRunningRef.current && !simpleStartInFlightRef.current) {
           const retry = await startActiveSimpleStudy();
-          if (!retry.ok) setSimpleRunning(false);
+          if (!retry.ok && timerEpochRef.current === reconcileEpoch) {
+            setSimpleRunning(false);
+          }
         } else if (
           pomodoroRunningRef.current &&
           pomodoroModeRef.current === "study"
         ) {
           const retry = await startActivePomodoroStudy();
-          if (!retry.ok) setPomodoroRunning(false);
+          if (!retry.ok && timerEpochRef.current === reconcileEpoch) {
+            setPomodoroRunning(false);
+          }
         }
       } finally {
         setRestoring(false);
@@ -1637,6 +2078,7 @@ export function TimerProvider({ children }) {
     pomodoroSettings.study,
     startActivePomodoroStudy,
     startActiveSimpleStudy,
+    stopActiveStudy,
     userId,
   ]);
 
@@ -1645,8 +2087,11 @@ export function TimerProvider({ children }) {
       return;
     }
 
+    timerEpochRef.current += 1;
     restoredRef.current = false;
+    clearPendingServerStop();
     setTimerNotificationActive(false);
+    updateMediaSessionState({ active: false });
     void closeTimerNotification(timerOwnerIdRef.current);
     setSimpleRunning(false);
     setSimplePausedAt(null);

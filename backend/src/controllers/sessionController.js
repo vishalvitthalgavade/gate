@@ -392,16 +392,30 @@ async function startActiveStudy(req, res) {
           });
         }
 
+        const requestedStart = parseDate(startedAt);
+        const shouldResetStartedAt =
+          seconds === 0 ||
+          (!existing.isRunning && Number(existing.accumulatedSeconds || 0) === 0);
+
         const activeStudy = await prisma.activeStudySession.update({
           where: { userId },
           data: {
             subject: String(subject || existing.subject || "No subject"),
             topic: String(topic || existing.topic || "No topic"),
             type: String(type || existing.type),
+            ...(shouldResetStartedAt
+              ? {
+                  startedAt:
+                    requestedStart && requestedStart.getTime() <= now.getTime()
+                      ? requestedStart
+                      : now,
+                }
+              : {}),
             accumulatedSeconds: seconds,
             isRunning: true,
             pausedAt: null,
             lastHeartbeatAt: now,
+            ownerId: String(ownerId),
             ownerLabel: ownerLabel ? String(ownerLabel) : existing.ownerLabel,
           },
         });

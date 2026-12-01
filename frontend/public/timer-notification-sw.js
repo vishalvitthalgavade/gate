@@ -2,7 +2,7 @@
 self.addEventListener("notificationclick", (event) => {
   const notification = event.notification;
   const { url = "/timer", ownerId = null } = notification.data || {};
-  const action = event.action;
+  const action = event.action || "open";
   notification.close();
 
   event.waitUntil((async () => {
@@ -13,18 +13,29 @@ self.addEventListener("notificationclick", (event) => {
 
     const existingClients = clients.filter((client) => "focus" in client);
     if (existingClients.length) {
-      existingClients.forEach((client) => client.postMessage({
-        type: "GATE_TIMER_NOTIFICATION_ACTION",
-        action,
-        ownerId,
-      }));
-      const targetClient = existingClients.find((client) => client.visibilityState === "visible") || existingClients[0];
-      await targetClient.focus();
+      existingClients.forEach((client) =>
+        client.postMessage({
+          type: "GATE_TIMER_NOTIFICATION_ACTION",
+          action,
+          ownerId,
+        })
+      );
+      const targetClient =
+        existingClients.find((client) => client.visibilityState === "visible") ||
+        existingClients[0];
+      if (action === "open" || action === "save") {
+        await targetClient.focus();
+      }
       return;
     }
 
     const target = new URL(url, self.location.origin);
-    if (action === "pause" || action === "resume") {
+    if (
+      action === "pause" ||
+      action === "resume" ||
+      action === "save" ||
+      action === "reset"
+    ) {
       target.searchParams.set("timerAction", action);
       if (ownerId) target.searchParams.set("timerOwner", ownerId);
     }
