@@ -884,13 +884,16 @@ AUTHENTICATED FETCH
         "application/json"
       );
 
+      const { timeout: customTimeout, ...fetchOptions } = options;
+
       return fetchWithTimeout(
         fullUrl,
         {
-          ...options,
+          ...fetchOptions,
           headers,
           credentials: "include",
-        }
+        },
+        customTimeout || REQUEST_TIMEOUT
       );
     }
 

@@ -1,6 +1,8 @@
+import { isMobileNotificationSupported } from "./timerNotification";
+
 /*
  * MediaSession integration for music-player-style lock screen & notification
- * shade controls (Play / Pause / Stop + live progress bar).
+ * shade controls (Play / Pause / Stop + live progress bar) on mobile devices.
  */
 
 let silentAudio = null;
@@ -89,6 +91,9 @@ export function resumeMediaSessionOnGesture() {
 }
 
 export function bindMediaSessionHandlers({ onPlay, onPause, onStop }) {
+  if (!isMobileNotificationSupported()) {
+    return;
+  }
   if (typeof navigator === "undefined" || !("mediaSession" in navigator)) {
     return;
   }
@@ -127,6 +132,10 @@ export function updateMediaSessionState({
   durationSeconds = 0,
   positionSeconds = 0,
 }) {
+  if (!isMobileNotificationSupported()) {
+    return;
+  }
+
   const audio = getSilentAudio();
 
   if (!active) {

@@ -1198,7 +1198,7 @@ function Syllabus() {
             <div>
 
               <h1 className="text-3xl font-bold text-gray-900 dark:text-white sm:text-4xl">
-                GATE CSE Syllabus
+                📘 GATE CSE Syllabus
               </h1>
 
               <p className="mt-2 text-sm text-gray-500 dark:text-zinc-500 sm:text-base">

@@ -2,6 +2,20 @@ function getTimerNotificationTag(ownerId) {
   return `gate-study-timer-${ownerId || "default"}`;
 }
 
+export function isMobileNotificationSupported() {
+  if (typeof navigator === "undefined") return false;
+  if (navigator.userAgentData?.mobile === true) return true;
+  const ua = navigator.userAgent || "";
+  if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua)) {
+    return true;
+  }
+  // iPadOS Safari reports MacIntel with multi-touch points.
+  if (navigator.maxTouchPoints > 1 && /Macintosh/i.test(ua)) {
+    return true;
+  }
+  return false;
+}
+
 const notificationVersions = new Map();
 let lastDesktopState = null;
 
@@ -12,6 +26,7 @@ function nextNotificationVersion(tag) {
 }
 
 export async function requestTimerNotificationPermission() {
+  if (!isMobileNotificationSupported()) return false;
   if (typeof Notification === "undefined") return false;
   if (Notification.permission === "granted") return true;
   if (Notification.permission !== "default") return false;
@@ -49,6 +64,10 @@ export async function showTimerNotification({
   timestamp,
   canSave = false,
 }) {
+  if (!isMobileNotificationSupported()) {
+    return;
+  }
+
   if (typeof Notification === "undefined" || Notification.permission !== "granted") {
     return;
   }

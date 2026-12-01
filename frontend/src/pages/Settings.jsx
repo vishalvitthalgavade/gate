@@ -311,7 +311,7 @@ export default function Settings() {
 
             <div className="min-w-0">
               <h1 className="text-2xl font-bold sm:text-3xl">
-                Settings
+                ⚙️ Settings
               </h1>
 
               <p

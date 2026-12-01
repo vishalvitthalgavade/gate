@@ -403,7 +403,7 @@ function Dashboard() {
           <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white sm:text-4xl">
             {(() => {
               const hour = new Date().getHours();
-              const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+              const greeting = hour < 12 ? "☀️ Good morning" : hour < 18 ? "🌤️ Good afternoon" : "🌙 Good evening";
               return `${greeting}${user?.name ? `, ${user.name.split(" ")[0]}` : ""}`;
             })()}
           </h1>
@@ -569,7 +569,7 @@ function Dashboard() {
             <div>
 
               <h2 className="text-sm font-semibold text-gray-900 dark:text-white sm:text-base">
-                Study Streak
+                🔥 Study Streak
               </h2>
 
               <p className="text-[11px] text-gray-500 dark:text-zinc-500 sm:text-xs">
@@ -618,7 +618,7 @@ function Dashboard() {
         <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/40 sm:p-6 lg:col-span-2">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-purple-500">Daily focus</p>
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-purple-500">🎯 Daily focus</p>
               <h2 className="mt-1 text-lg font-bold text-gray-900 dark:text-white">Study goals</h2>
               <p className="mt-1 text-sm text-gray-500 dark:text-zinc-500">Goals are stored locally as your personal preference; progress uses saved study sessions.</p>
             </div>
@@ -665,7 +665,7 @@ function Dashboard() {
         </div>
 
         <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/40 sm:p-6">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-blue-500">Study insight</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-blue-500">💡 Study insight</p>
           <h2 className="mt-1 text-lg font-bold text-gray-900 dark:text-white">Keep your momentum</h2>
           <p className="mt-3 text-sm leading-6 text-gray-500 dark:text-zinc-400">{insight}</p>
 
@@ -691,7 +691,7 @@ function Dashboard() {
           <div>
 
             <h2 className="text-base font-semibold text-gray-900 dark:text-white sm:text-lg">
-              Today's Sessions
+              📚 Today's Sessions
             </h2>
 
             <p className="mt-1 text-xs text-gray-500 dark:text-zinc-500 sm:text-sm">

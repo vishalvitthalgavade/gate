@@ -210,7 +210,7 @@ const MotivationalQuoteSection = memo(function MotivationalQuoteSection({ isDark
         </div>
 
         <p className={`text-[11px] font-semibold uppercase tracking-[0.2em] sm:text-xs ${isDark ? "text-purple-300/80" : "text-purple-600"}`}>
-          Focus thought
+          ✨ Focus thought
         </p>
 
         <blockquote
@@ -320,7 +320,7 @@ const SimpleTimerDigits = memo(function SimpleTimerDigits({
         <div className="mx-auto mt-4 max-w-xs">
           <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium">
             <span className={targetReached ? "text-emerald-600 dark:text-emerald-400" : "text-slate-500 dark:text-zinc-400"}>
-              {targetReached ? "Session target reached!" : `Target: ${targetMinutes >= 60 ? `${targetMinutes / 60}h` : `${targetMinutes}m`}`}
+              {targetReached ? "🎉 Session target reached!" : `🎯 Target: ${targetMinutes >= 60 ? `${targetMinutes / 60}h` : `${targetMinutes}m`}`}
             </span>
             <span className="tabular-nums text-purple-600 dark:text-purple-400">
               {targetProgress}%
@@ -753,7 +753,7 @@ function Timer() {
                 : "text-slate-600 hover:bg-slate-200 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
             }`}
           >
-            Simple Timer
+            ⏱️ Simple Timer
           </button>
 
           <button
@@ -765,7 +765,7 @@ function Timer() {
                 : "text-slate-600 hover:bg-slate-200 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
             }`}
           >
-            Pomodoro
+            🍅 Pomodoro
           </button>
         </div>
 
@@ -909,8 +909,8 @@ function Timer() {
           </div>
 
           {restoring && (
-            <div className="mb-5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center text-xs text-slate-500 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400">
-              Syncing your timer with the server...
+            <div className="pointer-events-none absolute left-1/2 top-3.5 z-10 -translate-x-1/2 rounded-full border border-slate-200 bg-slate-50/90 px-3 py-1 text-[11px] font-medium text-slate-500 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/80 dark:text-zinc-400 sm:top-4">
+              ⏳ Syncing…
             </div>
           )}
 
@@ -997,12 +997,12 @@ function Timer() {
             {timerMode === "pomodoro" && (
               <div className="w-full pt-12 text-center sm:pt-10">
                 <div className="mb-4 flex items-center justify-center gap-2">
-                  <span className="rounded-full bg-purple-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-purple-500 dark:text-purple-400">
+                  <span className="rounded-full bg-purple-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-purple-600 dark:text-purple-400">
                     {pomodoroMode === "study"
-                      ? "Focus"
+                      ? "🎯 Focus"
                       : pomodoroMode === "shortBreak"
-                        ? "Short Break"
-                        : "Long Break"}
+                        ? "☕ Short Break"
+                        : "🌿 Long Break"}
                   </span>
                 </div>
 

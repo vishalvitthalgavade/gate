@@ -12,6 +12,7 @@ import { useAuth } from "./AuthContext";
 import { useStudy } from "./useStudy";
 import {
   closeTimerNotification,
+  isMobileNotificationSupported,
   requestTimerNotificationPermission,
   showTimerNotification,
 } from "../utils/timerNotification";
@@ -413,7 +414,10 @@ export function TimerProvider({ children }) {
     )
   );
   const [timerNotificationsAllowed, setTimerNotificationsAllowed] = useState(
-    () => typeof Notification !== "undefined" && Notification.permission === "granted"
+    () =>
+      isMobileNotificationSupported() &&
+      typeof Notification !== "undefined" &&
+      Notification.permission === "granted"
   );
   const [notificationActionSequence, setNotificationActionSequence] = useState(0);
   const timerNotificationActiveRef = useRef(timerNotificationActive);
@@ -428,7 +432,7 @@ export function TimerProvider({ children }) {
    * the moment the app mounts.
    */
   const [restoring, setRestoring] = useState(
-    Boolean(userId)
+    Boolean(userId && !init.saved && (typeof navigator === "undefined" || navigator.onLine))
   );
   const [timerConflict, setTimerConflict] = useState(null);
   const [autoResetNotice, setAutoResetNotice] = useState(
@@ -1064,22 +1068,9 @@ export function TimerProvider({ children }) {
       if (allowed) setTimerNotificationsAllowed(true);
     });
 
-    if (pomodoroModeRef.current === "study" && !pomodoroSessionStartedAtRef.current) {
+    const isStudyPhase = pomodoroModeRef.current === "study";
+    if (isStudyPhase && !pomodoroSessionStartedAtRef.current) {
       pomodoroSessionStartedAtRef.current = Date.now();
-    }
-
-    if (pomodoroModeRef.current === "study") {
-      const result = await startActivePomodoroStudy();
-      if (timerEpochRef.current !== startEpoch) {
-        if (result.ok) {
-          void stopActiveStudy({ save: false });
-        }
-        return false;
-      }
-      if (!result.ok) {
-        pomodoroSessionStartedAtRef.current = null;
-        return false;
-      }
     }
 
     const endAt = Date.now() + pomodoroSecondsRef.current * 1000;
@@ -1097,6 +1088,35 @@ export function TimerProvider({ children }) {
       pomodoroSessionStartedAt: pomodoroSessionStartedAtRef.current,
       pomodoroPausedAt: null,
     });
+
+    if (isStudyPhase) {
+      const result = await startActivePomodoroStudy();
+      if (timerEpochRef.current !== startEpoch) {
+        if (result.ok) {
+          void stopActiveStudy({ save: false });
+        }
+        return false;
+      }
+      if (!result.ok && result.status === 409) {
+        const remaining = Math.max(
+          0,
+          Math.ceil(((pomodoroEndAtRef.current || Date.now()) - Date.now()) / 1000)
+        );
+        pomodoroEndAtRef.current = null;
+        pomodoroRunningRef.current = false;
+        setPomodoroSeconds(remaining);
+        setPomodoroRunning(false);
+        setTimerNotificationActive(false);
+        void closeTimerNotification(timerOwnerIdRef.current);
+        persistSnapshotNow({
+          pomodoroRunning: false,
+          pomodoroSeconds: remaining,
+          pomodoroEndAt: null,
+        });
+        return false;
+      }
+    }
+
     return true;
   }, [persistSnapshotNow, startActivePomodoroStudy, stopActiveStudy]);
 
@@ -1158,44 +1178,63 @@ export function TimerProvider({ children }) {
   }, [persistSnapshotNow, pomodoroSettings.study, stopActiveStudy, userId]);
 
   const completePomodoro = useCallback(async () => {
+    timerEpochRef.current += 1;
     setTimerNotificationActive(false);
     setPomodoroPausedAt(null);
     void closeTimerNotification(timerOwnerIdRef.current);
+    pomodoroRunningRef.current = false;
     setPomodoroRunning(false);
     pomodoroEndAtRef.current = null;
-    const stopResult = await stopActiveStudy({
-      save: pomodoroModeRef.current === "study",
-      duration: pomodoroSettings.study * 60,
-      type: "Pomodoro",
-      startedAt: pomodoroSessionStartedAtRef.current
-        ? new Date(pomodoroSessionStartedAtRef.current).toISOString()
-        : null,
+    const completedMode = pomodoroModeRef.current;
+    const startedAtIso = pomodoroSessionStartedAtRef.current
+      ? new Date(pomodoroSessionStartedAtRef.current).toISOString()
+      : null;
+    pomodoroSessionStartedAtRef.current = null;
+
+    let nextMode = "study";
+    let nextSeconds = pomodoroSettings.study * 60;
+    let nextCount = completedPomodorosRef.current;
+
+    if (completedMode === "study") {
+      nextCount = completedPomodorosRef.current + 1;
+      completedPomodorosRef.current = nextCount;
+      setCompletedPomodoros(nextCount);
+
+      if (nextCount % pomodoroSettings.sessionsBeforeLongBreak === 0) {
+        nextMode = "longBreak";
+        nextSeconds = pomodoroSettings.longBreak * 60;
+      } else {
+        nextMode = "shortBreak";
+        nextSeconds = pomodoroSettings.shortBreak * 60;
+      }
+    }
+
+    setPomodoroMode(nextMode);
+    setPomodoroSeconds(nextSeconds);
+    persistSnapshotNow({
+      pomodoroMode: nextMode,
+      pomodoroRunning: false,
+      pomodoroSeconds: nextSeconds,
+      pomodoroEndAt: null,
+      pomodoroSessionStartedAt: null,
+      pomodoroPausedAt: null,
+      completedPomodoros: nextCount,
     });
     playNotificationSound();
 
-    if (pomodoroModeRef.current === "study") {
-      const newCount = completedPomodorosRef.current + 1;
-      completedPomodorosRef.current = newCount;
-      setCompletedPomodoros(newCount);
+    if (completedMode === "study") {
+      const stopResult = await stopActiveStudy({
+        save: true,
+        duration: pomodoroSettings.study * 60,
+        type: "Pomodoro",
+        startedAt: startedAtIso,
+      });
       if (stopResult?.ok) {
         await refreshFromServer();
       }
-      pomodoroSessionStartedAtRef.current = null;
-
-      if (
-        newCount % pomodoroSettings.sessionsBeforeLongBreak === 0
-      ) {
-        setPomodoroMode("longBreak");
-        setPomodoroSeconds(pomodoroSettings.longBreak * 60);
-      } else {
-        setPomodoroMode("shortBreak");
-        setPomodoroSeconds(pomodoroSettings.shortBreak * 60);
-      }
-    } else {
-      setPomodoroMode("study");
-      setPomodoroSeconds(pomodoroSettings.study * 60);
     }
   }, [
+    persistSnapshotNow,
     pomodoroSettings.longBreak,
     pomodoroSettings.sessionsBeforeLongBreak,
     pomodoroSettings.shortBreak,
@@ -1880,13 +1919,22 @@ export function TimerProvider({ children }) {
 
     async function reconcileWithServer() {
       const reconcileEpoch = timerEpochRef.current;
+      const restoringCapTimer = window.setTimeout(() => {
+        setRestoring(false);
+      }, 3500);
       try {
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+          setRestoring(false);
+          return;
+        }
+
         const pendingStop = getPendingServerStop(
           userId,
           timerOwnerIdRef.current
         );
 
         if (pendingStop) {
+          setRestoring(false);
           // A reset or stop occurred right before page reload; ensure the server
           // clears any stale active timer instead of reviving it.
           await stopActiveStudy({ save: false });
@@ -1900,8 +1948,10 @@ export function TimerProvider({ children }) {
         const result = await activeStudyRequest(
           "/sessions/active",
           {},
-          "GET"
+          "GET",
+          { timeout: 5000 }
         );
+        setRestoring(false);
 
         if (timerEpochRef.current !== reconcileEpoch) {
           return;
@@ -2067,6 +2117,7 @@ export function TimerProvider({ children }) {
           }
         }
       } finally {
+        window.clearTimeout(restoringCapTimer);
         setRestoring(false);
       }
     }

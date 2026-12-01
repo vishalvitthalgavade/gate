@@ -74,6 +74,11 @@ function getDisplayTimeRange(session) {
   const validStarted = started && !Number.isNaN(started.getTime()) ? started : null;
   const validCompleted = completed && !Number.isNaN(completed.getTime()) ? completed : null;
 
+  if (session.isLive) {
+    if (!validStarted) return session.isRunning ? "Running now" : "Paused";
+    return `${formatTime(validStarted)} → ${session.isRunning ? "running" : "paused"}`;
+  }
+
   if (!validStarted && !validCompleted) return null;
   if (!validCompleted) return `${formatTime(validStarted)} → running`;
   if (!validStarted) {
@@ -569,7 +574,7 @@ export default function History() {
     });
   }, [filteredSessions]);
 
-  const todayKey = useMemo(() => getDateKey(new Date()), []);
+  const todayKey = getDateKey(new Date());
 
   const toggleDay = (dateKey) => {
     if (dateKey === todayKey) return;
@@ -675,7 +680,7 @@ export default function History() {
 
                 <div className="min-w-0">
                   <h1 className="truncate text-lg font-bold leading-tight tracking-tight text-gray-900 dark:text-white sm:text-2xl lg:text-3xl">
-                    Study History
+                    🗓️ Study History
                   </h1>
                   <p className="mt-0.5 line-clamp-1 text-xs leading-4 text-gray-500 dark:text-zinc-500 sm:mt-1 sm:text-sm">
                     Your completed study sessions from the last 7 days

@@ -552,7 +552,13 @@ function Leaderboard() {
                           : "bg-slate-100 text-slate-500"
                       }`}
                     >
-                      {user.rank}
+                      {user.rank === 1
+                        ? "🥇"
+                        : user.rank === 2
+                        ? "🥈"
+                        : user.rank === 3
+                        ? "🥉"
+                        : user.rank}
                     </div>
 
                   </div>
@@ -600,7 +606,7 @@ function Leaderboard() {
                       />
 
                       {user.isStudying
-                        ? "Studying now"
+                        ? "🔥 Studying now"
                         : user.isOnline
                         ? "Online"
                         : "Offline"}

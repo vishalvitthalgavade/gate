@@ -434,25 +434,26 @@ async function startActiveStudy(req, res) {
         ? requestedStart
         : now;
 
-    const activeStudy = await prisma.activeStudySession.create({
-      data: {
-        userId,
-        subject: String(subject || "No subject"),
-        topic: String(topic || "No topic"),
-        type: String(type),
-        startedAt: effectiveStartedAt,
-        accumulatedSeconds: seconds,
-        isRunning: true,
-        lastHeartbeatAt: now,
-        ownerId: String(ownerId),
-        ownerLabel: ownerLabel ? String(ownerLabel) : null,
-      },
-    });
-
-    await prisma.user.update({
-      where: { id: userId },
-      data: { lastSeenAt: now },
-    });
+    const [activeStudy] = await Promise.all([
+      prisma.activeStudySession.create({
+        data: {
+          userId,
+          subject: String(subject || "No subject"),
+          topic: String(topic || "No topic"),
+          type: String(type),
+          startedAt: effectiveStartedAt,
+          accumulatedSeconds: seconds,
+          isRunning: true,
+          lastHeartbeatAt: now,
+          ownerId: String(ownerId),
+          ownerLabel: ownerLabel ? String(ownerLabel) : null,
+        },
+      }),
+      prisma.user.update({
+        where: { id: userId },
+        data: { lastSeenAt: now },
+      }),
+    ]);
 
     return res.json({ success: true, message: "Active study started.", activeStudy });
   } catch (error) {
@@ -598,24 +599,26 @@ async function heartbeatActiveStudy(req, res) {
       });
     }
 
-    const activeStudy = await prisma.activeStudySession.update({
-      where: { userId },
-      data: {
-        subject: String(subject || existing.subject || "No subject"),
-        topic: String(topic || existing.topic || "No topic"),
-        type: String(type || existing.type),
-        accumulatedSeconds: seconds,
-        isRunning: true,
-        pausedAt: null,
-        lastHeartbeatAt: new Date(),
-        ownerLabel: ownerLabel ? String(ownerLabel) : existing.ownerLabel,
-      },
-    });
-
-    await prisma.user.update({
-      where: { id: userId },
-      data: { lastSeenAt: new Date() },
-    });
+    const now = new Date();
+    const [activeStudy] = await Promise.all([
+      prisma.activeStudySession.update({
+        where: { userId },
+        data: {
+          subject: String(subject || existing.subject || "No subject"),
+          topic: String(topic || existing.topic || "No topic"),
+          type: String(type || existing.type),
+          accumulatedSeconds: seconds,
+          isRunning: true,
+          pausedAt: null,
+          lastHeartbeatAt: now,
+          ownerLabel: ownerLabel ? String(ownerLabel) : existing.ownerLabel,
+        },
+      }),
+      prisma.user.update({
+        where: { id: userId },
+        data: { lastSeenAt: now },
+      }),
+    ]);
 
     return res.json({ success: true, activeStudy });
   } catch (error) {
