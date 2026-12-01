@@ -1,20 +1,25 @@
 import { isMobileNotificationSupported } from "./timerNotification";
 
 /*
- * MediaSession integration for music-player-style lock screen & notification
- * shade controls (Play / Pause / Stop + live progress bar) on mobile devices.
+ * MediaSession integration for a zero-delay, live music-player-style
+ * notification & lock-screen control bar on mobile devices.
  */
 
 let silentAudio = null;
 let silentAudioUrl = null;
 let lastMetadataSignature = "";
+let lastPlaybackState = "none";
+let lastPositionSync = null;
 let handlersBound = false;
 let pendingPlayOnGesture = false;
+let activeAudioListenersBound = false;
+
+const SILENT_AUDIO_SECONDS = 600; // 10 minutes at 8kHz mono (~4.8 MB) prevents 1s loop resets
 
 function createSilentWavUrl() {
   if (silentAudioUrl) return silentAudioUrl;
   const sampleRate = 8000;
-  const numSamples = sampleRate; // 1 second
+  const numSamples = sampleRate * SILENT_AUDIO_SECONDS;
   const buffer = new ArrayBuffer(44 + numSamples);
   const view = new DataView(buffer);
 
@@ -47,17 +52,63 @@ function createSilentWavUrl() {
   return silentAudioUrl;
 }
 
+function applyLatestPositionState() {
+  if (
+    !lastPositionSync ||
+    typeof navigator === "undefined" ||
+    !("mediaSession" in navigator) ||
+    typeof navigator.mediaSession.setPositionState !== "function"
+  ) {
+    return;
+  }
+
+  const { duration, playbackRate, position, syncedAt } = lastPositionSync;
+  const elapsedSinceSync =
+    playbackRate > 0 ? Math.max(0, (Date.now() - syncedAt) / 1000) : 0;
+  const livePosition = Math.min(duration, Math.max(0, position + elapsedSinceSync));
+
+  try {
+    navigator.mediaSession.setPositionState({
+      duration,
+      playbackRate,
+      position: livePosition,
+    });
+  } catch {
+    // Ignore transient MediaSession state errors.
+  }
+}
+
 function getSilentAudio() {
+  if (!isMobileNotificationSupported()) {
+    return null;
+  }
   if (typeof window === "undefined" || typeof Audio === "undefined") {
     return null;
   }
 
+  const wavUrl = createSilentWavUrl();
+
   if (!silentAudio) {
-    silentAudio = new Audio(createSilentWavUrl());
+    silentAudio = new Audio(wavUrl);
     silentAudio.loop = true;
     silentAudio.volume = 0.01;
     silentAudio.preload = "auto";
     silentAudio.setAttribute("playsinline", "true");
+  } else if (!silentAudio.getAttribute("src")) {
+    silentAudio.src = wavUrl;
+  }
+
+  if (!activeAudioListenersBound) {
+    activeAudioListenersBound = true;
+    const resync = () => {
+      // Re-apply custom positionState whenever the underlying <audio> starts
+      // playing or loops so the OS music bar never snaps back to 0:00.
+      if (lastPlaybackState !== "none") {
+        window.setTimeout(applyLatestPositionState, 50);
+      }
+    };
+    silentAudio.addEventListener("playing", resync);
+    silentAudio.addEventListener("seeked", resync);
   }
 
   return silentAudio;
@@ -65,32 +116,57 @@ function getSilentAudio() {
 
 function tryPlaySilentAudio() {
   const audio = getSilentAudio();
-  if (!audio) return;
+  if (!audio) return false;
 
   if (!audio.paused) {
     pendingPlayOnGesture = false;
-    return;
+    return true;
   }
 
-  const playPromise = audio.play();
-  if (playPromise && typeof playPromise.catch === "function") {
-    playPromise
-      .then(() => {
-        pendingPlayOnGesture = false;
-      })
-      .catch(() => {
-        // Browsers block audio.play() after a page reload until the user taps/clicks.
-        pendingPlayOnGesture = true;
-      });
+  try {
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === "function") {
+      playPromise
+        .then(() => {
+          pendingPlayOnGesture = false;
+          applyLatestPositionState();
+        })
+        .catch(() => {
+          pendingPlayOnGesture = true;
+        });
+    }
+    return true;
+  } catch {
+    pendingPlayOnGesture = true;
+    return false;
   }
 }
 
-export function resumeMediaSessionOnGesture() {
-  if (!pendingPlayOnGesture) return;
+export function isMediaSessionActiveAndPlaying() {
+  return Boolean(
+    isMobileNotificationSupported() &&
+      typeof navigator !== "undefined" &&
+      "mediaSession" in navigator &&
+      silentAudio &&
+      !silentAudio.paused
+  );
+}
+
+/*
+ * Call synchronously inside Start/Resume click handlers before any async work
+ * so mobile browsers keep the user-gesture activation token for audio.play().
+ */
+export function primeMediaSessionForGesture() {
+  if (!isMobileNotificationSupported()) return;
   tryPlaySilentAudio();
 }
 
-export function bindMediaSessionHandlers({ onPlay, onPause, onStop }) {
+export function resumeMediaSessionOnGesture() {
+  if (!pendingPlayOnGesture || !isMobileNotificationSupported()) return;
+  tryPlaySilentAudio();
+}
+
+export function bindMediaSessionHandlers({ onPlay, onPause }) {
   if (!isMobileNotificationSupported()) {
     return;
   }
@@ -101,7 +177,8 @@ export function bindMediaSessionHandlers({ onPlay, onPause, onStop }) {
   try {
     navigator.mediaSession.setActionHandler("play", onPlay || null);
     navigator.mediaSession.setActionHandler("pause", onPause || null);
-    navigator.mediaSession.setActionHandler("stop", onStop || null);
+    // Keep stop bound to pause so lock-screen controls never accidentally discard unsaved time.
+    navigator.mediaSession.setActionHandler("stop", onPause || null);
     handlersBound = true;
   } catch {
     // Ignore unsupported action handlers.
@@ -136,17 +213,18 @@ export function updateMediaSessionState({
     return;
   }
 
-  const audio = getSilentAudio();
-
   if (!active) {
     pendingPlayOnGesture = false;
     lastMetadataSignature = "";
-    if (audio && !audio.paused) {
-      audio.pause();
+    lastPlaybackState = "none";
+    lastPositionSync = null;
+    if (silentAudio) {
+      silentAudio.pause();
+      silentAudio.removeAttribute("src");
       try {
-        audio.currentTime = 0;
+        silentAudio.load();
       } catch {
-        // Ignore seek failures.
+        // Ignore teardown failures.
       }
     }
     if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
@@ -164,8 +242,8 @@ export function updateMediaSessionState({
     tryPlaySilentAudio();
   } else {
     pendingPlayOnGesture = false;
-    if (audio && !audio.paused) {
-      audio.pause();
+    if (silentAudio && !silentAudio.paused) {
+      silentAudio.pause();
     }
   }
 
@@ -174,7 +252,10 @@ export function updateMediaSessionState({
   }
 
   try {
-    navigator.mediaSession.playbackState = running ? "playing" : "paused";
+    const nextPlaybackState = running ? "playing" : "paused";
+    const playbackChanged = nextPlaybackState !== lastPlaybackState;
+    lastPlaybackState = nextPlaybackState;
+    navigator.mediaSession.playbackState = nextPlaybackState;
 
     const signature = `${title}|||${artist}|||${album}`;
     if (signature !== lastMetadataSignature && typeof MediaMetadata !== "undefined") {
@@ -191,14 +272,33 @@ export function updateMediaSessionState({
       });
     }
 
-    if (typeof navigator.mediaSession.setPositionState === "function") {
-      const safeDuration = Math.max(1, Number(durationSeconds) || 3600);
-      const safePosition = Math.min(safeDuration, Math.max(0, Number(positionSeconds) || 0));
-      navigator.mediaSession.setPositionState({
+    const safeDuration = Math.max(1, Number(durationSeconds) || 3600);
+    const safePosition = Math.min(safeDuration, Math.max(0, Number(positionSeconds) || 0));
+    const nextRate = running ? 1 : 0;
+
+    // Only push setPositionState on state/duration changes or when drift exceeds 2s,
+    // so the OS music bar ticks smoothly at 60fps without 1s seekbar jitter.
+    const expectedCurrent = lastPositionSync
+      ? lastPositionSync.position +
+        (lastPositionSync.playbackRate > 0
+          ? (Date.now() - lastPositionSync.syncedAt) / 1000
+          : 0)
+      : -1;
+    const drifted = Math.abs(expectedCurrent - safePosition) > 2;
+
+    if (
+      !lastPositionSync ||
+      playbackChanged ||
+      lastPositionSync.duration !== safeDuration ||
+      drifted
+    ) {
+      lastPositionSync = {
         duration: safeDuration,
-        playbackRate: running ? 1 : 0,
+        playbackRate: nextRate,
         position: safePosition,
-      });
+        syncedAt: Date.now(),
+      };
+      applyLatestPositionState();
     }
   } catch {
     // Some browsers reject setPositionState or metadata updates transiently.

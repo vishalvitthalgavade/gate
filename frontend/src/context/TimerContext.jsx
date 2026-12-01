@@ -19,6 +19,8 @@ import {
 import {
   bindMediaSessionHandlers,
   clearMediaSessionHandlers,
+  isMediaSessionActiveAndPlaying,
+  primeMediaSessionForGesture,
   resumeMediaSessionOnGesture,
   updateMediaSessionState,
 } from "../utils/mediaSessionTimer";
@@ -830,6 +832,9 @@ export function TimerProvider({ children }) {
     }
 
     clearPendingServerStop();
+    if (isMobileNotificationSupported()) {
+      primeMediaSessionForGesture();
+    }
 
     // This runs directly from the Start gesture so browsers can show the
     // notification permission prompt before the app is backgrounded.
@@ -1062,6 +1067,9 @@ export function TimerProvider({ children }) {
     }
 
     clearPendingServerStop();
+    if (isMobileNotificationSupported()) {
+      primeMediaSessionForGesture();
+    }
     const startEpoch = ++timerEpochRef.current;
 
     void requestTimerNotificationPermission().then((allowed) => {
@@ -1507,8 +1515,12 @@ export function TimerProvider({ children }) {
   }, [pomodoroRunning]);
 
   // Music-player-style lock screen & notification shade controls via MediaSession
-  // + enhanced Service Worker Notification with Pause / Resume / Save / Reset.
+  // + enhanced Service Worker Notification fallback (mobile only).
   useEffect(() => {
+    if (!isMobileNotificationSupported()) {
+      return undefined;
+    }
+
     const isActive = timerNotificationActive || simpleRunning || pomodoroRunning;
 
     if (!isActive) {
@@ -1541,11 +1553,6 @@ export function TimerProvider({ children }) {
           : running
             ? getSimpleElapsedSeconds()
             : simpleBaseRef.current;
-      const remainingSeconds = isPomodoro
-        ? running && pomodoroEndAtRef.current
-          ? Math.max(0, Math.ceil((pomodoroEndAtRef.current - Date.now()) / 1000))
-          : pomodoroSecondsRef.current
-        : 0;
       const subject = getNotificationLabel(selectedSubjectRef.current);
       const topic = getNotificationLabel(selectedTopicRef.current);
       const studyLabel = truncateNotificationLabel(
@@ -1563,15 +1570,14 @@ export function TimerProvider({ children }) {
         : isPomodoroBreak
           ? "☕ On Break"
           : "▶ Studying";
-      const timeLabel = isPomodoro
-        ? `${formatNotificationTime(remainingSeconds)} left`
-        : `${formatNotificationTime(elapsedSeconds)} elapsed`;
 
       updateMediaSessionState({
         active: true,
         running,
         title: studyLabel ? `${statusPrefix} · ${studyLabel}` : `${statusPrefix} · ${modeLabel}`,
-        artist: `${modeLabel} · ${timeLabel}`,
+        // Keep artist stable so Android MediaSession doesn't re-render metadata every second;
+        // setPositionState drives the live zero-delay OS seekbar & timer counter.
+        artist: `${modeLabel} · GATE CSE`,
         durationSeconds: isPomodoro ? phaseTotal : MAX_SESSION_SECONDS,
         positionSeconds: elapsedSeconds,
       });
@@ -1581,8 +1587,18 @@ export function TimerProvider({ children }) {
     const isRunningNow = timerMode === "pomodoro" ? pomodoroRunning : simpleRunning;
     if (!isRunningNow) return undefined;
 
-    const mediaInterval = window.setInterval(syncMediaSession, 1000);
-    return () => window.clearInterval(mediaInterval);
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        syncMediaSession();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    const mediaInterval = window.setInterval(syncMediaSession, 30000);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.clearInterval(mediaInterval);
+    };
   }, [
     getPomodoroElapsedSeconds,
     getSimpleElapsedSeconds,
@@ -1598,8 +1614,12 @@ export function TimerProvider({ children }) {
     timerNotificationActive,
   ]);
 
-  // Bind hardware/notification-shade MediaSession Play / Pause / Stop buttons.
+  // Bind hardware/notification-shade MediaSession Play / Pause buttons (mobile only).
   useEffect(() => {
+    if (!isMobileNotificationSupported()) {
+      return undefined;
+    }
+
     bindMediaSessionHandlers({
       onPlay: () => {
         if (timerModeRef.current === "simple") void startSimpleTimer();
@@ -1609,15 +1629,14 @@ export function TimerProvider({ children }) {
         if (timerModeRef.current === "simple") pauseSimpleTimer();
         else pausePomodoro();
       },
-      onStop: () => {
-        if (timerModeRef.current === "simple") resetSimpleTimer();
-        else resetPomodoro();
-      },
     });
 
     const handleGesture = () => {
       if (simpleRunningRef.current || pomodoroRunningRef.current) {
         resumeMediaSessionOnGesture();
+        if (isMediaSessionActiveAndPlaying()) {
+          void closeTimerNotification(timerOwnerIdRef.current);
+        }
       }
     };
 
@@ -1632,23 +1651,44 @@ export function TimerProvider({ children }) {
   }, [
     pausePomodoro,
     pauseSimpleTimer,
-    resetPomodoro,
-    resetSimpleTimer,
     startPomodoro,
     startSimpleTimer,
   ]);
+
+  const fallbackNotificationShownRef = useRef(false);
+
+  // Fallback Service Worker notification (used only when MediaSession audio isn't playing,
+  // e.g., after page reload before first touch gesture, or on browsers without MediaSession).
   useEffect(() => {
-    if (!timerNotificationActive || !timerNotificationsAllowed) {
+    if (!isMobileNotificationSupported() || !timerNotificationActive) {
+      fallbackNotificationShownRef.current = false;
+      return undefined;
+    }
+
+    if (!timerNotificationsAllowed) {
       return undefined;
     }
 
     const publish = () => {
       if (!timerNotificationActiveRef.current) return;
 
+      if (isMediaSessionActiveAndPlaying()) {
+        fallbackNotificationShownRef.current = false;
+        void closeTimerNotification(timerOwnerIdRef.current);
+        return;
+      }
+
       const isPomodoro = timerModeRef.current === "pomodoro";
       const running = isPomodoro
         ? pomodoroRunningRef.current
         : simpleRunningRef.current;
+
+      // When paused while MediaSession is already displaying the paused player card,
+      // don't spawn a duplicate paused notification unless fallback was previously shown.
+      if (!running && !fallbackNotificationShownRef.current && "mediaSession" in navigator) {
+        return;
+      }
+
       const isPomodoroBreak = isPomodoro && pomodoroModeRef.current !== "study";
       const totalSeconds = isPomodoroBreak
         ? running && pomodoroEndAtRef.current
@@ -1677,6 +1717,7 @@ export function TimerProvider({ children }) {
         : simpleSessionStartedAtRef.current;
       const canSave = !isPomodoro && totalSeconds > 0;
 
+      fallbackNotificationShownRef.current = true;
       void showTimerNotification({
         title: statusTitle,
         body: `${studyLabel || (isPomodoro ? "Pomodoro Session" : "Study Session")}\n${isPomodoroBreak ? "Remaining" : "Elapsed"}: ${formatNotificationTime(totalSeconds)}`,
@@ -1691,8 +1732,16 @@ export function TimerProvider({ children }) {
     const isRunning = timerMode === "pomodoro" ? pomodoroRunning : simpleRunning;
     if (!isRunning) return undefined;
 
-    const interval = window.setInterval(publish, 15000);
-    return () => window.clearInterval(interval);
+    const handleVisibility = () => {
+      if (!document.hidden) publish();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    const interval = window.setInterval(publish, 5000);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.clearInterval(interval);
+    };
   }, [
     getSimpleElapsedSeconds,
     getPomodoroElapsedSeconds,
