@@ -386,7 +386,7 @@ function Dashboard() {
 
 
   return (
-    <div className="w-full overflow-x-hidden bg-gray-50 text-gray-900 transition-colors duration-300 dark:bg-[#0b1120] dark:text-white">
+    <div className="w-full overflow-x-hidden bg-transparent text-gray-900 transition-colors duration-300 dark:text-white">
 
       {/* =====================================================
           HEADER
@@ -898,7 +898,7 @@ function StatCard({
       </p>
 
 
-      <p className="mt-1 text-xs text-gray-400 dark:text-zinc-600">
+      <p className="mt-1 text-xs text-gray-500 dark:text-zinc-400">
         {description}
       </p>
 

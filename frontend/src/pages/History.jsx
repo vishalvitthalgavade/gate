@@ -14,8 +14,10 @@ import {
   ChevronDown,
   ChevronRight,
   BarChart3,
+  Plus,
 } from "lucide-react";
 
+import { GATE_SYLLABUS } from "../data/syllabus";
 import { useStudy } from "../context/useStudy";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
@@ -223,6 +225,7 @@ function getEndOfMonth(date = new Date()) {
 export default function History() {
   const {
     sessions,
+    addSession,
     deleteSession,
     isLoading,
     isSyncing,
@@ -286,6 +289,54 @@ export default function History() {
     type: null,
     sessionId: null,
   });
+
+  const [logModalOpen, setLogModalOpen] = useState(false);
+  const [logSubject, setLogSubject] = useState("");
+  const [logTopic, setLogTopic] = useState("");
+  const [logMinutes, setLogMinutes] = useState("45");
+  const [logType, setLogType] = useState("Study");
+  const [logError, setLogError] = useState("");
+  const [logSubmitting, setLogSubmitting] = useState(false);
+
+  const logTopicOptions = useMemo(() => {
+    if (!logSubject) return [];
+    return Object.values(GATE_SYLLABUS[logSubject] || {}).flat();
+  }, [logSubject]);
+
+  const handleLogSubmit = async (event) => {
+    event.preventDefault();
+    setLogError("");
+    const minutes = Number(logMinutes);
+    if (!Number.isFinite(minutes) || minutes < 1) {
+      setLogError("Enter at least 1 minute of study time.");
+      return;
+    }
+    if (minutes > 600) {
+      setLogError("A single logged session cannot exceed 10 hours (600 minutes).");
+      return;
+    }
+
+    setLogSubmitting(true);
+    try {
+      const durationSeconds = Math.round(minutes * 60);
+      const startedAt = new Date(Date.now() - durationSeconds * 1000).toISOString();
+      await addSession(
+        durationSeconds,
+        logType,
+        logSubject || "No subject",
+        logTopic || "No topic",
+        startedAt
+      );
+      setLogModalOpen(false);
+      setLogSubject("");
+      setLogTopic("");
+      setLogMinutes("45");
+    } catch {
+      setLogError("Could not save session. Please try again.");
+    } finally {
+      setLogSubmitting(false);
+    }
+  };
 
   const liveSeconds = Number(activeStudy?.elapsedSeconds || 0);
 
@@ -606,7 +657,7 @@ export default function History() {
 
   return (
     <>
-      <div className="min-h-full w-full max-w-full overflow-x-hidden bg-gray-50 px-2 py-3 text-gray-900 transition-colors duration-300 dark:bg-[#0b1120] dark:text-white sm:px-5 sm:py-6 lg:px-8 lg:py-8">
+      <div className="min-h-full w-full max-w-full overflow-x-hidden bg-transparent px-0.5 py-1 text-gray-900 transition-colors duration-300 dark:text-white sm:px-4 sm:py-4 lg:px-6">
         <div className="mx-auto w-full max-w-[1420px] min-w-0 space-y-3 sm:space-y-5 lg:space-y-6">
 
           {/* =================================================
@@ -632,28 +683,42 @@ export default function History() {
                 </div>
               </div>
 
-              <div
-                className={`self-start flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium sm:self-auto sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
-                  isOnline
-                    ? "border-green-500/20 bg-green-500/10 text-green-600 dark:text-green-400"
-                    : "border-yellow-500/20 bg-yellow-500/10 text-yellow-600 dark:text-yellow-400"
-                }`}
-              >
-                <span
-                  className={`h-2 w-2 rounded-full ${
+              <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLogError("");
+                    setLogModalOpen(true);
+                  }}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-purple-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-purple-500 active:scale-[0.98]"
+                >
+                  <Plus size={15} />
+                  Log Session
+                </button>
+
+                <div
+                  className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
                     isOnline
-                      ? "bg-green-500 dark:bg-green-400"
-                      : "bg-yellow-500 dark:bg-yellow-400"
+                      ? "border-green-500/20 bg-green-500/10 text-green-600 dark:text-green-400"
+                      : "border-yellow-500/20 bg-yellow-500/10 text-yellow-600 dark:text-yellow-400"
                   }`}
-                />
-                {isSyncing
-                  ? "Syncing..."
-                  : isOnline
-                  ? "Online"
-                  : "Offline"}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      isOnline
+                        ? "bg-green-500 dark:bg-green-400"
+                        : "bg-yellow-500 dark:bg-yellow-400"
+                    }`}
+                  />
+                  {isSyncing
+                    ? "Syncing..."
+                    : isOnline
+                    ? "Online"
+                    : "Offline"}
+                </div>
               </div>
             </div>
-            <p className="mt-2 text-[10px] text-gray-400 dark:text-zinc-600 sm:text-xs">
+            <p className="mt-2 text-[11px] text-gray-500 dark:text-zinc-400 sm:text-xs">
               {liveUpdatedAt
                 ? `Timer status checked at ${liveUpdatedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`
                 : "Checking live timer..."}
@@ -1146,6 +1211,134 @@ export default function History() {
           </div>
         </div>
       </div>
+
+      {/* =====================================================
+          LOG MANUAL SESSION MODAL
+      ===================================================== */}
+      {logModalOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 px-4 py-6 backdrop-blur-sm"
+          onClick={() => setLogModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-5 shadow-2xl dark:border-zinc-800 dark:bg-zinc-950 sm:p-6"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+                  Log Study Session
+                </h2>
+                <p className="mt-1 text-xs text-gray-500 dark:text-zinc-400">
+                  Record offline study time (max 10 hours per session).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLogModalOpen(false)}
+                className="rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-white"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleLogSubmit} className="mt-5 space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-gray-700 dark:text-zinc-300">
+                  Subject
+                </label>
+                <CustomSelect
+                  ariaLabel="Log subject"
+                  value={logSubject}
+                  onChange={(value) => {
+                    setLogSubject(value);
+                    setLogTopic("");
+                  }}
+                  options={[
+                    { value: "", label: "Select Subject (optional)" },
+                    ...Object.keys(GATE_SYLLABUS).map((subject) => ({
+                      value: subject,
+                      label: subject,
+                    })),
+                  ]}
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-gray-700 dark:text-zinc-300">
+                  Topic
+                </label>
+                <CustomSelect
+                  ariaLabel="Log topic"
+                  value={logTopic}
+                  onChange={setLogTopic}
+                  disabled={!logSubject}
+                  options={[
+                    { value: "", label: logSubject ? "Select Topic (optional)" : "Select subject first" },
+                    ...logTopicOptions.map((topic) => ({ value: topic, label: topic })),
+                  ]}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-gray-700 dark:text-zinc-300">
+                    Duration (minutes)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="600"
+                    value={logMinutes}
+                    onChange={(event) => setLogMinutes(event.target.value)}
+                    required
+                    className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-purple-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-gray-700 dark:text-zinc-300">
+                    Session Type
+                  </label>
+                  <CustomSelect
+                    ariaLabel="Log type"
+                    value={logType}
+                    onChange={setLogType}
+                    options={[
+                      { value: "Study", label: "Study" },
+                      { value: "Regular Timer", label: "Regular Timer" },
+                      { value: "Pomodoro", label: "Pomodoro" },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              {logError && (
+                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                  {logError}
+                </p>
+              )}
+
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setLogModalOpen(false)}
+                  className="rounded-xl border border-gray-200 bg-gray-100 px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-200 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={logSubmitting}
+                  className="rounded-xl bg-purple-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-purple-500 disabled:opacity-50"
+                >
+                  {logSubmitting ? "Saving..." : "Save Session"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* =====================================================
           DELETE MODAL

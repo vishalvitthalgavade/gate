@@ -289,10 +289,10 @@ export default function Settings() {
 
   return (
     <div
-      className={`min-h-full w-full overflow-x-hidden px-3 py-4 sm:px-5 sm:py-6 lg:px-8 lg:py-8 ${
+      className={`min-h-full w-full overflow-x-hidden px-0.5 py-1 sm:px-4 sm:py-4 lg:px-6 ${
         isDark
-          ? "bg-[#0b1120] text-white"
-          : "bg-gray-50 text-gray-900"
+          ? "text-white"
+          : "text-gray-900"
       }`}
     >
       <div className="mx-auto w-full max-w-4xl space-y-4 sm:space-y-6">
@@ -332,18 +332,18 @@ export default function Settings() {
         ==================================================== */}
 
         {mustChangePassword && (
-          <section className="rounded-2xl border border-yellow-500/30 bg-yellow-500/10 p-5 shadow-sm sm:p-6">
+          <section className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5 shadow-sm sm:p-6">
             <div className="flex items-start gap-3">
-              <div className="rounded-xl bg-yellow-500/10 p-2.5 text-yellow-400">
+              <div className="rounded-xl bg-amber-500/15 p-2.5 text-amber-600 dark:text-yellow-400">
                 <AlertCircle size={21} />
               </div>
 
               <div>
-                <h2 className="font-semibold text-yellow-300">
+                <h2 className="font-semibold text-amber-800 dark:text-yellow-300">
                   Password change required
                 </h2>
 
-                <p className="mt-1 text-sm leading-6 text-yellow-200/80">
+                <p className="mt-1 text-sm leading-6 text-amber-800/85 dark:text-yellow-200/80">
                   An administrator reset your password.
                   You are currently using a temporary
                   password. Please create a new permanent
@@ -548,7 +548,7 @@ export default function Settings() {
             </div>
 
             {profileMessage && (
-              <div className="mt-4 flex items-center gap-2 rounded-xl border border-green-500/20 bg-green-500/10 px-4 py-3 text-sm text-green-400">
+              <div className="mt-4 flex items-center gap-2 rounded-xl border border-green-500/20 bg-green-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-green-400">
                 <CheckCircle size={17} />
                 <span>
                   {profileMessage}
@@ -557,7 +557,7 @@ export default function Settings() {
             )}
 
             {profileError && (
-              <div className="mt-4 flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+              <div className="mt-4 flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400">
                 <AlertCircle size={17} />
                 <span>
                   {profileError}
@@ -759,7 +759,7 @@ export default function Settings() {
             </div>
 
             {passwordMessage && (
-              <div className="mt-4 flex items-center gap-2 rounded-xl border border-green-500/20 bg-green-500/10 px-4 py-3 text-sm text-green-400">
+              <div className="mt-4 flex items-center gap-2 rounded-xl border border-green-500/20 bg-green-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-green-400">
                 <CheckCircle size={17} />
                 <span>
                   {passwordMessage}
@@ -768,7 +768,7 @@ export default function Settings() {
             )}
 
             {passwordError && (
-              <div className="mt-4 flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+              <div className="mt-4 flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400">
                 <AlertCircle size={17} />
                 <span>
                   {passwordError}

@@ -462,7 +462,7 @@ export default function Heatmap() {
   ======================================================= */
 
   return (
-    <div className="min-h-full space-y-6 bg-gray-50 text-gray-900 transition-colors duration-300 dark:bg-[#0b1120] dark:text-white">
+    <div className="min-h-full space-y-6 bg-transparent text-gray-900 transition-colors duration-300 dark:text-white">
 
 
       {/* ===================================================

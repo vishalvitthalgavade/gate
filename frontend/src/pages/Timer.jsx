@@ -13,6 +13,10 @@ import {
   AlertTriangle,
   Quote,
   Shuffle,
+  Smartphone,
+  ShieldCheck,
+  Target,
+  X,
 } from "lucide-react";
 
 import { GATE_SYLLABUS } from "../data/syllabus";
@@ -21,6 +25,20 @@ import { useTheme } from "../context/ThemeContext";
 import { useTimerControls, useTimerTick } from "../context/TimerContext";
 import CustomSelect from "../components/CustomSelect";
 import ConfirmDialog from "../components/ConfirmDialog";
+
+const TARGET_GOAL_OPTIONS = [
+  { label: "Open", minutes: 0 },
+  { label: "30m", minutes: 30 },
+  { label: "1h", minutes: 60 },
+  { label: "2h", minutes: 120 },
+  { label: "3h", minutes: 180 },
+];
+
+const POMODORO_PRESETS = [
+  { label: "25 / 5 Classic", study: 25, shortBreak: 5, longBreak: 15, sessionsBeforeLongBreak: 4 },
+  { label: "50 / 10 Deep Work", study: 50, shortBreak: 10, longBreak: 20, sessionsBeforeLongBreak: 3 },
+  { label: "90 / 20 Exam Sim", study: 90, shortBreak: 20, longBreak: 30, sessionsBeforeLongBreak: 2 },
+];
 
 function formatTime(totalSeconds) {
   const hours = Math.floor(totalSeconds / 3600);
@@ -268,24 +286,59 @@ const TimerTitleSync = memo(function TimerTitleSync() {
   return null;
 });
 
-const SimpleTimerDigits = memo(function SimpleTimerDigits({ simpleRunning, zenMode, isFullscreen }) {
+const SimpleTimerDigits = memo(function SimpleTimerDigits({
+  simpleRunning,
+  zenMode,
+  isFullscreen,
+  targetMinutes,
+}) {
   const { simpleSeconds } = useTimerTick();
+  const targetSeconds = targetMinutes > 0 ? targetMinutes * 60 : 0;
+  const targetProgress = targetSeconds > 0
+    ? Math.min(100, Math.round((simpleSeconds / targetSeconds) * 100))
+    : 0;
+  const targetReached = targetSeconds > 0 && simpleSeconds >= targetSeconds;
 
   return (
-    <div
-      className={`whitespace-nowrap font-bold tabular-nums tracking-tight text-slate-900 dark:text-white gate-timer-digits transition-all duration-300 ${
-        simpleRunning ? "gate-timer-live" : ""
-      } ${
-        zenMode ? "gate-zen-blur select-none" : ""
-      } ${
-        isFullscreen
-          ? "text-[clamp(3.25rem,14vw,11rem)] leading-none"
-          : "text-[clamp(2.6rem,13vw,4.5rem)] leading-none"
-      }`}
-      aria-label={zenMode ? "Timer hidden in Zen mode" : `Elapsed time ${formatTime(simpleSeconds)}`}
-    >
-      {formatTime(simpleSeconds)}
-    </div>
+    <>
+      <div
+        className={`whitespace-nowrap font-bold tabular-nums tracking-tight text-slate-900 dark:text-white gate-timer-digits transition-all duration-300 ${
+          simpleRunning ? "gate-timer-live" : ""
+        } ${
+          zenMode ? "gate-zen-blur select-none" : ""
+        } ${
+          isFullscreen
+            ? "text-[clamp(3.25rem,14vw,11rem)] leading-none text-white"
+            : "text-[clamp(2.6rem,13vw,4.5rem)] leading-none"
+        }`}
+        aria-label={zenMode ? "Timer hidden in Zen mode" : `Elapsed time ${formatTime(simpleSeconds)}`}
+      >
+        {formatTime(simpleSeconds)}
+      </div>
+
+      {targetSeconds > 0 && !isFullscreen && (
+        <div className="mx-auto mt-4 max-w-xs">
+          <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium">
+            <span className={targetReached ? "text-emerald-600 dark:text-emerald-400" : "text-slate-500 dark:text-zinc-400"}>
+              {targetReached ? "Session target reached!" : `Target: ${targetMinutes >= 60 ? `${targetMinutes / 60}h` : `${targetMinutes}m`}`}
+            </span>
+            <span className="tabular-nums text-purple-600 dark:text-purple-400">
+              {targetProgress}%
+            </span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-zinc-800">
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${
+                targetReached
+                  ? "bg-emerald-500"
+                  : "bg-gradient-to-r from-purple-500 to-violet-600"
+              }`}
+              style={{ width: `${targetProgress}%` }}
+            />
+          </div>
+        </div>
+      )}
+    </>
   );
 });
 
@@ -305,24 +358,47 @@ const SimpleSaveButton = memo(function SimpleSaveButton({ onSave }) {
   );
 });
 
-const PomodoroTimerDigits = memo(function PomodoroTimerDigits({ pomodoroRunning, zenMode, isFullscreen }) {
+const PomodoroTimerDigits = memo(function PomodoroTimerDigits({
+  pomodoroRunning,
+  zenMode,
+  isFullscreen,
+  phaseTotalSeconds,
+}) {
   const { pomodoroSeconds } = useTimerTick();
+  const safeTotal = Math.max(1, Number(phaseTotalSeconds) || 1);
+  const progress = Math.min(
+    100,
+    Math.max(0, Math.round(((safeTotal - pomodoroSeconds) / safeTotal) * 100))
+  );
 
   return (
-    <div
-      className={`whitespace-nowrap font-bold tabular-nums tracking-tight text-slate-900 dark:text-white gate-timer-digits transition-all duration-300 ${
-        pomodoroRunning ? "gate-timer-live" : ""
-      } ${
-        zenMode ? "gate-zen-blur select-none" : ""
-      } ${
-        isFullscreen
-          ? "text-[clamp(3.75rem,16vw,12rem)] leading-none"
-          : "text-[clamp(3.25rem,16vw,5.75rem)] leading-none"
-      }`}
-      aria-label={zenMode ? "Timer hidden in Zen mode" : `Remaining time ${formatShortTime(pomodoroSeconds)}`}
-    >
-      {formatShortTime(pomodoroSeconds)}
-    </div>
+    <>
+      <div
+        className={`whitespace-nowrap font-bold tabular-nums tracking-tight text-slate-900 dark:text-white gate-timer-digits transition-all duration-300 ${
+          pomodoroRunning ? "gate-timer-live" : ""
+        } ${
+          zenMode ? "gate-zen-blur select-none" : ""
+        } ${
+          isFullscreen
+            ? "text-[clamp(3.75rem,16vw,12rem)] leading-none text-white"
+            : "text-[clamp(3.25rem,16vw,5.75rem)] leading-none"
+        }`}
+        aria-label={zenMode ? "Timer hidden in Zen mode" : `Remaining time ${formatShortTime(pomodoroSeconds)}`}
+      >
+        {formatShortTime(pomodoroSeconds)}
+      </div>
+
+      {!isFullscreen && (
+        <div className="mx-auto mt-4 max-w-xs">
+          <div className="h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-zinc-800">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-purple-500 to-violet-600 transition-all duration-500"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+        </div>
+      )}
+    </>
   );
 });
 
@@ -353,17 +429,32 @@ function Timer() {
     timerConflict,
     takeOverTimer,
     dismissTimerConflict,
+    autoResetNotice,
+    dismissAutoResetNotice,
   } = useTimerControls();
 
   const isDark = theme === "dark";
   const [showSettings, setShowSettings] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
+  const [keepScreenOn, setKeepScreenOn] = useState(false);
+  const [targetMinutes, setTargetMinutes] = useState(() => {
+    try {
+      return Number(localStorage.getItem("gate-timer-target-mins") || 0) || 0;
+    } catch {
+      return 0;
+    }
+  });
   const timerCardRef = useRef(null);
   const wakeLockRef = useRef(null);
+  const keepScreenOnRef = useRef(keepScreenOn);
+  useEffect(() => {
+    keepScreenOnRef.current = keepScreenOn;
+  }, [keepScreenOn]);
   const [takeoverMinutes, setTakeoverMinutes] = useState("");
   const [takeoverSubmitting, setTakeoverSubmitting] = useState(false);
   const [takeoverError, setTakeoverError] = useState("");
+  const wakeLockSupported = typeof navigator !== "undefined" && "wakeLock" in navigator;
 
   const availableTopics = useMemo(() => {
     if (!selectedSubject) {
@@ -436,10 +527,12 @@ function Timer() {
       wakeLockRef.current.addEventListener("release", () => {
         wakeLockRef.current = null;
       });
+      return true;
     } catch (error) {
       // Wake Lock can be denied by the browser/OS or unavailable in a
       // particular installed-PWA environment. Fullscreen still works.
       console.warn("Screen wake lock unavailable:", error);
+      return false;
     }
   };
 
@@ -453,12 +546,35 @@ function Timer() {
     }
   };
 
+  async function toggleKeepScreenOn() {
+    if (keepScreenOn) {
+      setKeepScreenOn(false);
+      if (!document.fullscreenElement) {
+        await releaseScreenWakeLock();
+      }
+    } else {
+      const ok = await requestScreenWakeLock();
+      if (ok) {
+        setKeepScreenOn(true);
+      }
+    }
+  }
+
+  function handleTargetChange(minutes) {
+    setTargetMinutes(minutes);
+    try {
+      localStorage.setItem("gate-timer-target-mins", String(minutes));
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+
   useEffect(() => {
     async function handleFullscreenChange() {
       const fullscreen = Boolean(document.fullscreenElement);
       setIsFullscreen(fullscreen);
 
-      if (fullscreen) {
+      if (fullscreen || keepScreenOnRef.current) {
         await requestScreenWakeLock();
       } else {
         await releaseScreenWakeLock();
@@ -467,8 +583,8 @@ function Timer() {
 
     async function handleVisibilityChange() {
       // Browsers can release a Wake Lock when the document becomes hidden.
-      // Re-acquire it when the fullscreen timer becomes visible again.
-      if (!document.hidden && document.fullscreenElement) {
+      // Re-acquire it when the fullscreen or keep-awake timer becomes visible again.
+      if (!document.hidden && (document.fullscreenElement || keepScreenOnRef.current)) {
         await requestScreenWakeLock();
       }
     }
@@ -538,31 +654,31 @@ function Timer() {
       <TimerTitleSync />
       {timerConflict && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-950 p-5 shadow-2xl sm:p-6">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-zinc-700 dark:bg-zinc-950 sm:p-6">
             <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-400">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
                 <AlertTriangle size={19} />
               </div>
               <div>
-                <h2 className="text-base font-semibold text-white">Timer already running</h2>
-                <p className="mt-1 text-xs leading-5 text-zinc-400">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">Timer already running</h2>
+                <p className="mt-1 text-xs leading-5 text-slate-600 dark:text-zinc-400">
                   This account's timer is active in another tab or browser. Do you want to take control here?
                 </p>
               </div>
             </div>
 
-            <div className="mt-5 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+            <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-zinc-800 dark:bg-zinc-900/60">
               <div className="flex items-center justify-between gap-4 text-xs">
-                <span className="text-zinc-500">Recorded time in the other tab</span>
-                <span className="font-mono font-semibold text-white">{formatTime(conflictElapsedSeconds)}</span>
+                <span className="text-slate-600 dark:text-zinc-400">Recorded time in the other tab</span>
+                <span className="font-mono font-semibold text-slate-900 dark:text-white">{formatTime(conflictElapsedSeconds)}</span>
               </div>
               {timerConflict.activeStudy?.ownerLabel && (
-                <p className="mt-2 text-[10px] text-zinc-600">{timerConflict.activeStudy.ownerLabel}</p>
+                <p className="mt-2 text-[10px] text-slate-500 dark:text-zinc-400">{timerConflict.activeStudy.ownerLabel}</p>
               )}
             </div>
 
             <label className="mt-5 block">
-              <span className="mb-2 block text-xs font-medium text-zinc-300">How much did you actually study?</span>
+              <span className="mb-2 block text-xs font-medium text-slate-700 dark:text-zinc-300">How much did you actually study?</span>
               <div className="relative">
                 <input
                   type="number"
@@ -572,11 +688,11 @@ function Timer() {
                   value={takeoverMinutes}
                   onChange={(e) => setTakeoverMinutes(e.target.value)}
                   placeholder={`0 – ${conflictElapsedMinutes} minutes`}
-                  className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 pr-20 text-sm text-white outline-none transition focus:border-purple-500"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 pr-20 text-sm text-slate-900 outline-none transition focus:border-purple-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
                 />
-                <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-xs text-zinc-600">minutes</span>
+                <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-xs text-slate-500 dark:text-zinc-400">minutes</span>
               </div>
-              <p className="mt-2 text-[10px] text-zinc-600">Only the amount you enter will be recorded for the previous timer.</p>
+              <p className="mt-2 text-[10px] text-slate-500 dark:text-zinc-400">Only the amount you enter will be recorded for the previous timer.</p>
             </label>
 
             <div className="mt-5 flex gap-2">
@@ -584,7 +700,7 @@ function Timer() {
                 type="button"
                 onClick={dismissTimerConflict}
                 disabled={takeoverSubmitting}
-                className="flex-1 rounded-xl border border-zinc-700 px-4 py-3 text-xs font-semibold text-zinc-300 transition hover:bg-zinc-900 disabled:opacity-50"
+                className="flex-1 rounded-xl border border-slate-300 px-4 py-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900"
               >
                 Keep other timer
               </button>
@@ -682,6 +798,31 @@ function Timer() {
           </div>
         </div>
 
+        {autoResetNotice && (
+          <div
+            role="status"
+            className="mb-4 flex items-start justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs leading-5 text-amber-900 dark:text-amber-200 sm:text-sm"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle size={18} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div>
+                <p className="font-semibold">Timer automatically reset to 00:00:00</p>
+                <p className="mt-0.5 opacity-90">
+                  Your previous session was running for more than 10 hours, so it was stopped and cleared to avoid saving unattended time.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={dismissAutoResetNotice}
+              aria-label="Dismiss timer reset notice"
+              className="shrink-0 rounded-lg p-1.5 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
+
         <div
           ref={timerCardRef}
           className={`relative rounded-2xl border border-slate-200 bg-white shadow-2xl transition-all duration-300 dark:border-zinc-800 dark:bg-zinc-900/50 ${
@@ -692,40 +833,79 @@ function Timer() {
               : "p-5 sm:p-8"
           }`}
         >
-          <div className="absolute inset-x-3 top-3 z-20 flex flex-wrap items-center justify-end gap-2 sm:inset-x-4 sm:top-4">
-            <button
-              type="button"
-              onClick={() => setZenMode((value) => !value)}
-              aria-pressed={zenMode}
-              title={zenMode ? "Show timer" : "Zen mode — blur timer"}
-              className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold backdrop-blur transition hover:border-purple-500/50 ${
-                zenMode
-                  ? "border-purple-500/60 bg-purple-600/15 text-purple-300"
-                  : "border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-400 dark:hover:text-white"
+          <div className="absolute inset-x-3 top-3 z-20 flex flex-wrap items-center justify-between gap-2 sm:inset-x-4 sm:top-4">
+            <span
+              className={`hidden items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium sm:inline-flex ${
+                isFullscreen
+                  ? "border-zinc-800 bg-zinc-900/80 text-zinc-300"
+                  : "border-slate-200 bg-slate-50 text-slate-600 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-400"
               }`}
+              title="Timers running longer than 10 hours reset to 0 automatically"
             >
-              <span className="hidden sm:inline">{zenMode ? "Zen On" : "Zen Mode"}</span>
-              <span className="sm:hidden">Zen</span>
-            </button>
+              <ShieldCheck size={14} className="text-purple-500 dark:text-purple-400" />
+              10h auto-stop guard
+            </span>
 
-            <button
-              type="button"
-              onClick={toggleFullscreen}
-              title={isFullscreen ? "Exit fullscreen" : "Fullscreen timer"}
-              className="flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-600 backdrop-blur transition hover:border-purple-500/50 hover:bg-slate-200 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-400 dark:hover:text-white"
-            >
-              {isFullscreen ? (
-                <>
-                  <Minimize size={17} />
-                  <span className="hidden sm:inline">Exit Fullscreen</span>
-                </>
-              ) : (
-                <>
-                  <Maximize size={17} />
-                  <span className="hidden sm:inline">Fullscreen</span>
-                </>
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+              {wakeLockSupported && (
+                <button
+                  type="button"
+                  onClick={toggleKeepScreenOn}
+                  aria-pressed={keepScreenOn}
+                  title={keepScreenOn ? "Allow screen to sleep" : "Keep screen awake while studying"}
+                  className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold backdrop-blur transition hover:border-purple-500/50 sm:px-3 ${
+                    keepScreenOn
+                      ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : isFullscreen
+                        ? "border-zinc-700 bg-zinc-900/80 text-zinc-300 hover:text-white"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-300 dark:hover:text-white"
+                  }`}
+                >
+                  <Smartphone size={15} />
+                  <span className="hidden sm:inline">{keepScreenOn ? "Awake On" : "Keep Awake"}</span>
+                </button>
               )}
-            </button>
+
+              <button
+                type="button"
+                onClick={() => setZenMode((value) => !value)}
+                aria-pressed={zenMode}
+                title={zenMode ? "Show timer" : "Zen mode — blur timer"}
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold backdrop-blur transition hover:border-purple-500/50 ${
+                  zenMode
+                    ? "border-purple-500/60 bg-purple-600/15 text-purple-700 dark:text-purple-300"
+                    : isFullscreen
+                      ? "border-zinc-700 bg-zinc-900/80 text-zinc-300 hover:text-white"
+                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-300 dark:hover:text-white"
+                }`}
+              >
+                <span className="hidden sm:inline">{zenMode ? "Zen On" : "Zen Mode"}</span>
+                <span className="sm:hidden">Zen</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                title={isFullscreen ? "Exit fullscreen" : "Fullscreen timer"}
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold backdrop-blur transition hover:border-purple-500/50 ${
+                  isFullscreen
+                    ? "border-zinc-700 bg-zinc-900/80 text-zinc-200 hover:bg-zinc-800 hover:text-white"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-300 dark:hover:text-white"
+                }`}
+              >
+                {isFullscreen ? (
+                  <>
+                    <Minimize size={17} />
+                    <span className="hidden sm:inline">Exit Fullscreen</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize size={17} />
+                    <span className="hidden sm:inline">Fullscreen</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
           {restoring && (
@@ -737,7 +917,7 @@ function Timer() {
           <div className={`w-full ${isFullscreen ? "max-w-5xl" : ""} timer-landscape-content`}>
             {timerMode === "simple" && (
               <div className="w-full pt-12 text-center sm:pt-10">
-                <p className="mb-3 text-[11px] uppercase tracking-[0.18em] text-slate-500 dark:text-zinc-500 sm:mb-4 sm:text-sm sm:tracking-widest">
+                <p className={`mb-3 text-[11px] uppercase tracking-[0.18em] sm:mb-4 sm:text-sm sm:tracking-widest ${isFullscreen ? "text-zinc-400" : "text-slate-500 dark:text-zinc-400"}`}>
                   Regular Study Timer
                 </p>
 
@@ -745,15 +925,38 @@ function Timer() {
                   simpleRunning={simpleRunning}
                   zenMode={zenMode}
                   isFullscreen={isFullscreen}
+                  targetMinutes={targetMinutes}
                 />
 
-                <p className="mx-auto mt-3 max-w-full truncate px-2 text-xs text-slate-500 dark:text-zinc-500 sm:mt-4 sm:text-sm">
+                <p className={`mx-auto mt-3 max-w-full truncate px-2 text-xs sm:mt-4 sm:text-sm ${isFullscreen ? "text-zinc-400" : "text-slate-600 dark:text-zinc-400"}`}>
                   {selectedSubject
                     ? `${selectedSubject}${
                         selectedTopic ? ` • ${selectedTopic}` : ""
                       }`
                     : "No subject selected"}
                 </p>
+
+                {!isFullscreen && (
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
+                    <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                      <Target size={12} /> Goal:
+                    </span>
+                    {TARGET_GOAL_OPTIONS.map((option) => (
+                      <button
+                        key={option.minutes}
+                        type="button"
+                        onClick={() => handleTargetChange(option.minutes)}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                          targetMinutes === option.minutes
+                            ? "border-purple-500/40 bg-purple-600/15 text-purple-700 dark:text-purple-300"
+                            : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400 dark:hover:text-white"
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 <div className="timer-action-row mt-6 grid grid-cols-2 gap-2.5 sm:mt-8 sm:flex sm:justify-center sm:gap-3">
                   {!simpleRunning ? (
@@ -807,9 +1010,16 @@ function Timer() {
                   pomodoroRunning={pomodoroRunning}
                   zenMode={zenMode}
                   isFullscreen={isFullscreen}
+                  phaseTotalSeconds={
+                    (pomodoroMode === "study"
+                      ? pomodoroSettings.study
+                      : pomodoroMode === "shortBreak"
+                        ? pomodoroSettings.shortBreak
+                        : pomodoroSettings.longBreak) * 60
+                  }
                 />
 
-                <p className="mx-auto mt-3 max-w-full truncate px-2 text-xs text-slate-500 dark:text-zinc-500 sm:mt-4 sm:text-sm">
+                <p className={`mx-auto mt-3 max-w-full truncate px-2 text-xs sm:mt-4 sm:text-sm ${isFullscreen ? "text-zinc-400" : "text-slate-600 dark:text-zinc-400"}`}>
                   Completed: {completedPomodoros} pomodoros
                 </p>
 
@@ -865,41 +1075,72 @@ function Timer() {
                   </button>
 
                   {showSettings && (
-                    <div className="mx-auto mt-5 grid max-w-2xl grid-cols-2 gap-3 text-left sm:gap-4">
-                      <SettingInput
-                        label="Study (min)"
-                        value={pomodoroSettings.study}
-                        onChange={(value) =>
-                          updatePomodoroSettings({ study: value })
-                        }
-                        disabled={isRunning}
-                      />
-                      <SettingInput
-                        label="Short Break"
-                        value={pomodoroSettings.shortBreak}
-                        onChange={(value) =>
-                          updatePomodoroSettings({ shortBreak: value })
-                        }
-                        disabled={isRunning}
-                      />
-                      <SettingInput
-                        label="Long Break"
-                        value={pomodoroSettings.longBreak}
-                        onChange={(value) =>
-                          updatePomodoroSettings({ longBreak: value })
-                        }
-                        disabled={isRunning}
-                      />
-                      <SettingInput
-                        label="Sessions / Long"
-                        value={pomodoroSettings.sessionsBeforeLongBreak}
-                        onChange={(value) =>
-                          updatePomodoroSettings({
-                            sessionsBeforeLongBreak: value,
-                          })
-                        }
-                        disabled={isRunning}
-                      />
+                    <div className="mx-auto mt-5 max-w-2xl space-y-4 text-left">
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {POMODORO_PRESETS.map((preset) => {
+                          const active =
+                            pomodoroSettings.study === preset.study &&
+                            pomodoroSettings.shortBreak === preset.shortBreak;
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              disabled={isRunning}
+                              onClick={() =>
+                                updatePomodoroSettings({
+                                  study: preset.study,
+                                  shortBreak: preset.shortBreak,
+                                  longBreak: preset.longBreak,
+                                  sessionsBeforeLongBreak: preset.sessionsBeforeLongBreak,
+                                })
+                              }
+                              className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-45 ${
+                                active
+                                  ? "border-purple-500/40 bg-purple-600/15 text-purple-700 dark:text-purple-300"
+                                  : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 sm:gap-4">
+                        <SettingInput
+                          label="Study (min)"
+                          value={pomodoroSettings.study}
+                          onChange={(value) =>
+                            updatePomodoroSettings({ study: value })
+                          }
+                          disabled={isRunning}
+                        />
+                        <SettingInput
+                          label="Short Break"
+                          value={pomodoroSettings.shortBreak}
+                          onChange={(value) =>
+                            updatePomodoroSettings({ shortBreak: value })
+                          }
+                          disabled={isRunning}
+                        />
+                        <SettingInput
+                          label="Long Break"
+                          value={pomodoroSettings.longBreak}
+                          onChange={(value) =>
+                            updatePomodoroSettings({ longBreak: value })
+                          }
+                          disabled={isRunning}
+                        />
+                        <SettingInput
+                          label="Sessions / Long"
+                          value={pomodoroSettings.sessionsBeforeLongBreak}
+                          onChange={(value) =>
+                            updatePomodoroSettings({
+                              sessionsBeforeLongBreak: value,
+                            })
+                          }
+                          disabled={isRunning}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>

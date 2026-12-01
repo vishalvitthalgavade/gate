@@ -26,6 +26,19 @@ function parseDate(value) {
 }
 
 const SESSION_MERGE_GAP_MS = 5 * 60 * 1000;
+const MAX_ACTIVE_STUDY_SECONDS = 10 * 60 * 60;
+
+function getActiveElapsedSeconds(activeStudy, nowMs = Date.now()) {
+  if (!activeStudy) return 0;
+  let elapsed = Number(activeStudy.accumulatedSeconds || 0);
+  if (activeStudy.isRunning && activeStudy.lastHeartbeatAt) {
+    elapsed += Math.max(
+      0,
+      Math.floor((nowMs - new Date(activeStudy.lastHeartbeatAt).getTime()) / 1000)
+    );
+  }
+  return elapsed;
+}
 
 function normalizeSeconds(value) {
   const seconds = Number(value);
@@ -341,40 +354,60 @@ async function startActiveStudy(req, res) {
     if (!userId) return res.status(401).json({ success: false, message: "User authentication required." });
     if (!ownerId) return res.status(400).json({ success: false, message: "Timer ownerId is required." });
     if (seconds === null) return res.status(400).json({ success: false, message: "accumulatedSeconds must be a valid non-negative number." });
+    if (seconds > MAX_ACTIVE_STUDY_SECONDS) {
+      await prisma.activeStudySession.deleteMany({ where: { userId } });
+      return res.status(409).json({
+        success: false,
+        code: "MAX_SESSION_DURATION_EXCEEDED",
+        autoReset: true,
+        message: "Timer exceeded 10 hours and was automatically reset to 0.",
+      });
+    }
     if (!type) return res.status(400).json({ success: false, message: "Study type is required." });
 
     const existing = await prisma.activeStudySession.findUnique({ where: { userId } });
 
     if (existing) {
       const now = new Date();
-      const elapsedSeconds = existing.isRunning
-        ? Number(existing.accumulatedSeconds || 0) + Math.max(0, Math.floor((now.getTime() - new Date(existing.lastHeartbeatAt).getTime()) / 1000))
-        : Number(existing.accumulatedSeconds || 0);
+      const elapsedSeconds = getActiveElapsedSeconds(existing, now.getTime());
 
-      if (existing.isRunning && existing.ownerId !== ownerId) {
-        return res.status(409).json({
-          success: false,
-          code: "TIMER_ALREADY_RUNNING",
-          message: "Your timer is already active in another tab or browser.",
-          activeStudy: { ...existing, elapsedSeconds },
+      if (elapsedSeconds > MAX_ACTIVE_STUDY_SECONDS) {
+        await prisma.activeStudySession.deleteMany({ where: { userId } });
+        // If starting fresh at 0s after a forgotten >10h session, fall through to create a clean new session.
+        if (seconds > 0) {
+          return res.status(409).json({
+            success: false,
+            code: "MAX_SESSION_DURATION_EXCEEDED",
+            autoReset: true,
+            message: "Previous timer exceeded 10 hours and was automatically reset to 0.",
+          });
+        }
+      } else {
+        if (existing.isRunning && existing.ownerId !== ownerId) {
+          return res.status(409).json({
+            success: false,
+            code: "TIMER_ALREADY_RUNNING",
+            message: "Your timer is already active in another tab or browser.",
+            activeStudy: { ...existing, elapsedSeconds },
+          });
+        }
+
+        const activeStudy = await prisma.activeStudySession.update({
+          where: { userId },
+          data: {
+            subject: String(subject || existing.subject || "No subject"),
+            topic: String(topic || existing.topic || "No topic"),
+            type: String(type || existing.type),
+            accumulatedSeconds: seconds,
+            isRunning: true,
+            pausedAt: null,
+            lastHeartbeatAt: now,
+            ownerLabel: ownerLabel ? String(ownerLabel) : existing.ownerLabel,
+          },
         });
+
+        return res.json({ success: true, resumed: true, message: "Active study resumed.", activeStudy });
       }
-
-      const activeStudy = await prisma.activeStudySession.update({
-        where: { userId },
-        data: {
-          subject: String(subject || existing.subject || "No subject"),
-          topic: String(topic || existing.topic || "No topic"),
-          type: String(type || existing.type),
-          accumulatedSeconds: seconds,
-          isRunning: true,
-          pausedAt: null,
-          lastHeartbeatAt: now,
-          ownerLabel: ownerLabel ? String(ownerLabel) : existing.ownerLabel,
-        },
-      });
-
-      return res.json({ success: true, resumed: true, message: "Active study resumed.", activeStudy });
     }
 
     const now = new Date();
@@ -464,23 +497,16 @@ async function getActiveStudy(req, res) {
       });
     }
 
-    let elapsedSeconds =
-      Number(activeStudy.accumulatedSeconds || 0);
+    const elapsedSeconds = getActiveElapsedSeconds(activeStudy);
 
-    if (
-      activeStudy.isRunning &&
-      activeStudy.lastHeartbeatAt
-    ) {
-      elapsedSeconds += Math.max(
-        0,
-        Math.floor(
-          (Date.now() -
-            new Date(
-              activeStudy.lastHeartbeatAt
-            ).getTime()) /
-            1000
-        )
-      );
+    if (elapsedSeconds > MAX_ACTIVE_STUDY_SECONDS) {
+      await prisma.activeStudySession.deleteMany({ where: { userId } });
+
+      return res.json({
+        success: true,
+        activeStudy: null,
+        autoResetReason: "MAX_SESSION_DURATION_EXCEEDED",
+      });
     }
 
     return res.json({
@@ -544,6 +570,17 @@ async function heartbeatActiveStudy(req, res) {
         success: false,
         code: "TIMER_OWNERSHIP_LOST",
         message: "This timer is controlled by another tab or browser.",
+      });
+    }
+
+    const serverElapsed = getActiveElapsedSeconds(existing);
+    if (seconds > MAX_ACTIVE_STUDY_SECONDS || serverElapsed > MAX_ACTIVE_STUDY_SECONDS) {
+      await prisma.activeStudySession.deleteMany({ where: { userId } });
+      return res.status(409).json({
+        success: false,
+        code: "MAX_SESSION_DURATION_EXCEEDED",
+        autoReset: true,
+        message: "Timer exceeded 10 hours and was automatically reset to 0.",
       });
     }
 
@@ -634,6 +671,16 @@ async function resumeActiveStudy(req, res) {
     if (!existing) return res.status(404).json({ success: false, message: "No saved active study session found." });
     if (existing.ownerId !== ownerId) return res.status(409).json({ success: false, code: "TIMER_ALREADY_RUNNING", message: "Your timer is controlled by another tab or browser.", activeStudy: existing });
 
+    if (getActiveElapsedSeconds(existing) > MAX_ACTIVE_STUDY_SECONDS) {
+      await prisma.activeStudySession.deleteMany({ where: { userId } });
+      return res.status(409).json({
+        success: false,
+        code: "MAX_SESSION_DURATION_EXCEEDED",
+        autoReset: true,
+        message: "Timer exceeded 10 hours and was automatically reset to 0.",
+      });
+    }
+
     const activeStudy = await prisma.activeStudySession.update({
       where: { userId },
       data: { isRunning: true, pausedAt: null, lastHeartbeatAt: new Date() },
@@ -678,11 +725,12 @@ async function stopActiveStudy(req, res) {
 
       let session = null;
       const numericDuration = normalizeSeconds(duration);
-      const serverElapsed = existing.isRunning
-        ? Number(existing.accumulatedSeconds || 0) + Math.max(0, Math.floor((Date.now() - new Date(existing.lastHeartbeatAt).getTime()) / 1000))
-        : Number(existing.accumulatedSeconds || 0);
+      const serverElapsed = getActiveElapsedSeconds(existing);
+      const exceededMax =
+        serverElapsed > MAX_ACTIVE_STUDY_SECONDS ||
+        (numericDuration !== null && numericDuration > MAX_ACTIVE_STUDY_SECONDS);
       const safeDuration = numericDuration === null ? null : Math.min(numericDuration, serverElapsed);
-      if (saveSession && safeDuration !== null && safeDuration > 0) {
+      if (saveSession && !exceededMax && safeDuration !== null && safeDuration > 0) {
         const completedAt = new Date();
         const previous = await tx.studySession.findFirst({
           where: { userId, completedAt: { not: null } },
@@ -1001,6 +1049,10 @@ async function getLeaderboard(req, res) {
           Number(
             active.accumulatedSeconds || 0
           );
+
+        if (activeSeconds > MAX_ACTIVE_STUDY_SECONDS) {
+          continue;
+        }
 
         /*
         --------------------------------------------

@@ -1176,7 +1176,7 @@ function Syllabus() {
 
   return (
     <>
-      <div className="min-h-full w-full bg-gray-50 text-gray-900 transition-colors duration-300 dark:bg-[#0b1120] dark:text-white">
+      <div className="min-h-full w-full bg-transparent text-gray-900 transition-colors duration-300 dark:text-white">
 
         {/* =================================================
             HEADER

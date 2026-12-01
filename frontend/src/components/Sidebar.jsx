@@ -546,8 +546,8 @@ function Sidebar({ isOpen, setIsOpen }) {
               mt-3 text-center text-xs
               ${
                 theme === "dark"
-                  ? "text-zinc-700"
-                  : "text-gray-400"
+                  ? "text-zinc-500"
+                  : "text-gray-500"
               }
             `}
           >

@@ -22,6 +22,7 @@ const TimerTickContext = createContext(null);
 
 const TIMER_STORAGE_KEY = "gate-timer-state";
 const TIMER_OWNER_KEY = "gate-timer-owner-id";
+export const MAX_SESSION_SECONDS = 10 * 60 * 60;
 
 function getTimerOwnerId() {
   try {
@@ -196,11 +197,32 @@ function computeSimpleHydration(saved) {
 
     const seconds = inferredBase + extra;
 
+    if (seconds > MAX_SESSION_SECONDS) {
+      return {
+        seconds: 0,
+        running: false,
+        base: 0,
+        startedAt: null,
+        autoResetExceeded: true,
+      };
+    }
+
     return {
       seconds,
       running: true,
       base: inferredBase,
       startedAt: Number(saved.simpleStartedAt),
+      autoResetExceeded: false,
+    };
+  }
+
+  if (savedSeconds > MAX_SESSION_SECONDS) {
+    return {
+      seconds: 0,
+      running: false,
+      base: 0,
+      startedAt: null,
+      autoResetExceeded: true,
     };
   }
 
@@ -209,6 +231,7 @@ function computeSimpleHydration(saved) {
     running: false,
     base: savedSeconds,
     startedAt: null,
+    autoResetExceeded: false,
   };
 }
 
@@ -362,6 +385,9 @@ export function TimerProvider({ children }) {
     Boolean(userId)
   );
   const [timerConflict, setTimerConflict] = useState(null);
+  const [autoResetNotice, setAutoResetNotice] = useState(
+    Boolean(init.simple.autoResetExceeded)
+  );
 
   const simpleBaseRef = useRef(init.simple.base);
   const simpleStartedAtRef = useRef(init.simple.startedAt);
@@ -548,6 +574,10 @@ export function TimerProvider({ children }) {
        * server-side). Recreate it so future refreshes and
        * the leaderboard stay accurate.
        */
+      if (!result.ok && result.status === 409 && result.data?.code === "MAX_SESSION_DURATION_EXCEEDED") {
+        autoResetExceededTimerRef.current?.(false);
+        return;
+      }
       if (!result.ok && result.status === 409 && result.data?.code === "TIMER_OWNERSHIP_LOST") {
         setSimpleRunning(false);
         simpleStartedAtRef.current = null;
@@ -798,6 +828,31 @@ export function TimerProvider({ children }) {
     setSimpleSeconds(0);
     stopActiveStudy({ save: false });
   }, [stopActiveStudy]);
+
+  const autoResetExceededTimer = useCallback(
+    (notifyServer = true) => {
+      setTimerNotificationActive(false);
+      void closeTimerNotification(timerOwnerIdRef.current);
+      setSimpleRunning(false);
+      simpleStartedAtRef.current = null;
+      simpleSessionStartedAtRef.current = null;
+      setSimplePausedAt(null);
+      simpleBaseRef.current = 0;
+      setSimpleSeconds(0);
+      setAutoResetNotice(true);
+      if (notifyServer) {
+        void stopActiveStudy({ save: false });
+      }
+    },
+    [stopActiveStudy]
+  );
+
+  const autoResetExceededTimerRef = useRef(autoResetExceededTimer);
+  autoResetExceededTimerRef.current = autoResetExceededTimer;
+
+  const dismissAutoResetNotice = useCallback(() => {
+    setAutoResetNotice(false);
+  }, []);
 
   const startPomodoro = useCallback(async () => {
     if (autoSaveInFlightRef.current) {
@@ -1124,7 +1179,13 @@ export function TimerProvider({ children }) {
     }
 
     const interval = window.setInterval(() => {
-      setSimpleSeconds(getSimpleElapsedSeconds());
+      const elapsed = getSimpleElapsedSeconds();
+      if (elapsed > MAX_SESSION_SECONDS) {
+        window.clearInterval(interval);
+        autoResetExceededTimerRef.current?.(true);
+        return;
+      }
+      setSimpleSeconds(elapsed);
     }, 250);
 
     return () => window.clearInterval(interval);
@@ -1351,6 +1412,14 @@ export function TimerProvider({ children }) {
   */
 
   useEffect(() => {
+    if (init.simple.autoResetExceeded && userId && isAuthenticated) {
+      void stopActiveStudy({ save: false });
+    }
+    // Intentionally only runs once when auth/init completes on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated, userId]);
+
+  useEffect(() => {
     if (init.pomodoro.completedImmediately) {
       completePomodoroRef.current();
     }
@@ -1452,8 +1521,19 @@ export function TimerProvider({ children }) {
 
         const activeStudy = result.data?.activeStudy;
 
+        if (result.data?.autoResetReason === "MAX_SESSION_DURATION_EXCEEDED") {
+          autoResetExceededTimerRef.current?.(false);
+          setRestoring(false);
+          return;
+        }
+
         if (activeStudy && activeStudy.ownerId && activeStudy.ownerId !== timerOwnerIdRef.current) {
           const elapsed = Number(activeStudy.elapsedSeconds ?? activeStudy.accumulatedSeconds ?? 0) || 0;
+          if (elapsed > MAX_SESSION_SECONDS) {
+            autoResetExceededTimerRef.current?.(false);
+            setRestoring(false);
+            return;
+          }
           setTimerConflict({
             mode: activeStudy.type === "Pomodoro" ? "pomodoro" : "simple",
             activeStudy: { ...activeStudy, elapsedSeconds: elapsed },
@@ -1473,6 +1553,12 @@ export function TimerProvider({ children }) {
                 activeStudy.accumulatedSeconds ??
                 0
             ) || 0;
+
+          if (elapsed > MAX_SESSION_SECONDS) {
+            autoResetExceededTimerRef.current?.(true);
+            setRestoring(false);
+            return;
+          }
 
           setSelectedSubject(
             activeStudy.subject === "No subject"
@@ -1607,10 +1693,14 @@ export function TimerProvider({ children }) {
       timerConflict,
       takeOverTimer,
       dismissTimerConflict,
+      autoResetNotice,
+      dismissAutoResetNotice,
     }),
     [
+      autoResetNotice,
       changeTimerMode,
       completedPomodoros,
+      dismissAutoResetNotice,
       dismissTimerConflict,
       handleSubjectChange,
       isRunning,

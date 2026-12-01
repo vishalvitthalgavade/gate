@@ -230,13 +230,13 @@ function Leaderboard() {
 
   return (
     <div
-      className={`min-h-screen w-full transition-colors duration-300 ${
+      className={`min-h-full w-full transition-colors duration-300 ${
         isDark
-          ? "bg-zinc-950 text-white"
-          : "bg-slate-50 text-slate-900"
+          ? "text-white"
+          : "text-slate-900"
       }`}
     >
-      <div className="mx-auto w-full max-w-6xl px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
+      <div className="mx-auto w-full max-w-6xl px-0.5 py-1 sm:px-4 sm:py-4 lg:px-6">
 
         {/* ========================================
             HEADER
@@ -414,8 +414,8 @@ function Leaderboard() {
           <span
             className={`text-xs ${
               isDark
-                ? "text-zinc-600"
-                : "text-slate-400"
+                ? "text-zinc-400"
+                : "text-slate-500"
             }`}
           >
             Updated {getLastUpdatedText()}
@@ -630,8 +630,8 @@ function Leaderboard() {
                     <div
                       className={`mt-1 text-[10px] sm:text-xs ${
                         isDark
-                          ? "text-zinc-600"
-                          : "text-slate-400"
+                          ? "text-zinc-400"
+                          : "text-slate-500"
                       }`}
                     >
                       total study

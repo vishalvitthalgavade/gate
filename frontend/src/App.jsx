@@ -207,10 +207,10 @@ function App() {
                             </button>
 
                             <div className="ml-2.5 min-w-0">
-                              <h1 className="truncate text-base font-bold tracking-tight text-white">
+                              <h1 className="truncate text-base font-bold tracking-tight text-gray-900 dark:text-white">
                                 GATE CSE
                               </h1>
-                              <p className="truncate text-[11px] text-zinc-500">
+                              <p className="truncate text-[11px] text-gray-500 dark:text-zinc-400">
                                 Study Tracker
                               </p>
                             </div>
@@ -220,16 +220,16 @@ function App() {
                             {/* GATE DAYS COUNTER */}
                             <div className="ml-auto flex shrink-0 items-center gap-2 rounded-xl border border-purple-500/20 bg-purple-500/10 px-2.5 py-1.5">
                               <div className="text-right leading-none">
-                                <p className="text-[9px] font-semibold uppercase tracking-wider text-purple-600 dark:text-purple-300">
+                                <p className="text-[9px] font-semibold uppercase tracking-wider text-purple-700 dark:text-purple-300">
                                   GATE {getGateExamYear()}
                                 </p>
-                                <p className="mt-0.5 text-[8px] text-zinc-500">
+                                <p className="mt-0.5 text-[8px] text-gray-500 dark:text-zinc-400">
                                   Days left
                                 </p>
                               </div>
 
                               <div className="text-right leading-none">
-                                <p className="text-lg font-extrabold tabular-nums text-white">
+                                <p className="text-lg font-extrabold tabular-nums text-gray-900 dark:text-white">
                                   {daysLeft}
                                 </p>
                                 <p className="text-[8px] font-semibold text-purple-600 dark:text-purple-400">

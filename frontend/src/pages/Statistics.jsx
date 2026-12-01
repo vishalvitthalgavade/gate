@@ -298,7 +298,7 @@ export default function Statistics() {
   // THEME CLASSES
   // ------------------------------------------------
 
-  const pageBg = isDark ? "bg-zinc-950" : "bg-gray-50";
+  const pageBg = "bg-transparent";
   const cardBg = isDark ? "bg-zinc-900" : "bg-white";
   const cardBorder = isDark ? "border-zinc-800" : "border-gray-200";
   const divider = isDark ? "border-zinc-800" : "border-gray-100";
@@ -306,7 +306,7 @@ export default function Statistics() {
   const heading = isDark ? "text-white" : "text-gray-900";
   const bodyText = isDark ? "text-zinc-300" : "text-gray-700";
   const mutedText = isDark ? "text-zinc-400" : "text-gray-500";
-  const subtleText = isDark ? "text-zinc-500" : "text-gray-400";
+  const subtleText = isDark ? "text-zinc-400" : "text-gray-500";
 
   // ------------------------------------------------
   // BASIC STATISTICS

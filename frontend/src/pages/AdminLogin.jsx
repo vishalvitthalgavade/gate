@@ -56,8 +56,8 @@ export default function AdminLogin() {
   };
 
   return (
-    <div className="gate-auth-shell text-white">
-      <div className="flex min-h-screen items-center justify-center px-4">
+    <div className="gate-auth-shell text-gray-900 dark:text-white">
+      <div className="flex min-h-screen w-full items-center justify-center px-4">
         <div className="w-full max-w-md">
           {/* Header */}
           <div className="mb-8 text-center">
@@ -68,7 +68,7 @@ export default function AdminLogin() {
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="1.8"
-                className="h-7 w-7 text-purple-400"
+                className="h-7 w-7 text-purple-600 dark:text-purple-400"
               >
                 <path
                   strokeLinecap="round"
@@ -83,11 +83,11 @@ export default function AdminLogin() {
               </svg>
             </div>
 
-            <h1 className="text-2xl font-semibold">
+            <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">
               GATE CSE Tracker
             </h1>
 
-            <p className="mt-2 text-sm text-zinc-500">
+            <p className="mt-2 text-sm text-gray-500 dark:text-zinc-400">
               Administrator Portal
             </p>
           </div>
@@ -95,17 +95,17 @@ export default function AdminLogin() {
           {/* Login Card */}
           <div className="gate-auth-card p-6 sm:p-8">
             <div className="mb-6">
-              <h2 className="text-lg font-medium">
+              <h2 className="text-lg font-medium text-gray-900 dark:text-white">
                 Admin Login
               </h2>
 
-              <p className="mt-1 text-sm text-zinc-500">
+              <p className="mt-1 text-sm text-gray-500 dark:text-zinc-400">
                 Sign in with an administrator account.
               </p>
             </div>
 
             {error && (
-              <div className="mb-5 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+              <div className="mb-5 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400">
                 {error}
               </div>
             )}
@@ -118,7 +118,7 @@ export default function AdminLogin() {
               <div>
                 <label
                   htmlFor="admin-email"
-                  className="mb-2 block text-sm font-medium text-zinc-300"
+                  className="mb-2 block text-sm font-medium text-gray-700 dark:text-zinc-300"
                 >
                   Email
                 </label>
@@ -133,7 +133,7 @@ export default function AdminLogin() {
                   placeholder="admin@example.com"
                   autoComplete="username"
                   disabled={isAdminLoading}
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3 text-sm text-white outline-none transition placeholder:text-zinc-600 focus:border-purple-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="w-full rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-purple-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-white dark:placeholder:text-zinc-500"
                 />
               </div>
 
@@ -141,7 +141,7 @@ export default function AdminLogin() {
               <div>
                 <label
                   htmlFor="admin-password"
-                  className="mb-2 block text-sm font-medium text-zinc-300"
+                  className="mb-2 block text-sm font-medium text-gray-700 dark:text-zinc-300"
                 >
                   Password
                 </label>
