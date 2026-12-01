@@ -18,6 +18,18 @@ import { GATE_SYLLABUS } from "../data/syllabus";
 import { useStudy } from "../context/useStudy";
 import { useAuth } from "../context/AuthContext";
 
+const TIME_FORMATTER = new Intl.DateTimeFormat("en-IN", {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+const CURRENT_DATE_FORMATTER = new Intl.DateTimeFormat("en-IN", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+
 function formatStudyTime(totalSeconds) {
   const seconds = Math.max(0, Number(totalSeconds) || 0);
 
@@ -46,10 +58,7 @@ function formatSessionTime(date) {
     return "--";
   }
 
-  return parsedDate.toLocaleTimeString("en-IN", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return TIME_FORMATTER.format(parsedDate);
 }
 
 function getLocalDateKey(date) {
@@ -354,16 +363,7 @@ function Dashboard() {
   // DATE
   // --------------------------------------------------
 
-  const currentDate =
-    new Date().toLocaleDateString(
-      "en-IN",
-      {
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      }
-    );
+  const currentDate = CURRENT_DATE_FORMATTER.format(new Date());
 
 
   // --------------------------------------------------
@@ -392,11 +392,11 @@ function Dashboard() {
           HEADER
       ===================================================== */}
 
-      <div className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mb-5 flex flex-col gap-3.5 sm:mb-8 sm:flex-row sm:items-center sm:justify-between">
 
         <div>
 
-          <p className="mb-1.5 text-xs text-gray-500 dark:text-zinc-500 sm:mb-2 sm:text-sm">
+          <p className="mb-1 text-xs text-gray-500 dark:text-zinc-500 sm:mb-2 sm:text-sm">
             {currentDate}
           </p>
 
@@ -408,27 +408,29 @@ function Dashboard() {
             })()}
           </h1>
 
-          <p className="mt-1.5 max-w-md text-xs leading-5 text-gray-500 dark:text-zinc-500 sm:mt-2 sm:text-base">
+          <p className="mt-1 max-w-md text-xs leading-5 text-gray-500 dark:text-zinc-500 sm:mt-2 sm:text-base">
             Track your GATE CSE preparation and stay consistent.
           </p>
 
         </div>
 
-        <Link
-          to="/timer"
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-purple-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-purple-600/20 transition hover:bg-purple-500 active:scale-[0.98] sm:w-auto"
-        >
-          <Play size={18} />
-          Start Studying
-        </Link>
+        <div className="grid grid-cols-2 gap-2.5 sm:flex sm:items-center sm:gap-3">
+          <Link
+            to="/timer"
+            className="flex items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-xs font-semibold text-white shadow-lg shadow-purple-600/20 transition hover:bg-purple-500 active:scale-[0.98] sm:px-5 sm:text-sm"
+          >
+            <Play size={16} />
+            Start Studying
+          </Link>
 
-        <Link
-          to="/statistics"
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white px-5 py-3 text-sm font-semibold text-gray-700 shadow-sm transition hover:-translate-y-0.5 hover:border-purple-300 hover:text-purple-700 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-200 dark:hover:border-purple-500/40 dark:hover:text-white sm:w-auto"
-        >
-          View Progress
-          <ArrowRight size={17} />
-        </Link>
+          <Link
+            to="/statistics"
+            className="flex items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-3 text-xs font-semibold text-gray-700 shadow-sm transition hover:-translate-y-0.5 hover:border-purple-300 hover:text-purple-700 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-200 dark:hover:border-purple-500/40 dark:hover:text-white sm:px-5 sm:text-sm"
+          >
+            View Progress
+            <ArrowRight size={15} />
+          </Link>
+        </div>
 
       </div>
 
@@ -756,67 +758,45 @@ function Dashboard() {
                       session.id ||
                       session.clientId
                     }
-                    className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-4"
+                    className="px-4 py-3.5 sm:px-6 sm:py-4"
                   >
 
-                    <div className="min-w-0">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                          <span className="rounded-md bg-purple-500/10 px-2 py-0.5 text-[11px] font-medium text-purple-600 dark:text-purple-400 sm:py-1 sm:text-xs">
+                            {session.type || "Study"}
+                          </span>
 
-                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                          <span className="text-[11px] text-gray-400 dark:text-zinc-600 sm:text-xs">
+                            {formatSessionTime(getSessionDate(session))}
+                          </span>
 
-                        <span className="rounded-md bg-purple-500/10 px-2 py-1 text-[11px] font-medium text-purple-600 dark:text-purple-400 sm:text-xs">
-                          {session.type ||
-                            "Study"}
-                        </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] ${status.className}`}
+                          >
+                            <StatusIcon size={11} />
+                            {status.label}
+                          </span>
+                        </div>
 
-                        <span className="text-[11px] text-gray-400 dark:text-zinc-600 sm:text-xs">
-                          {formatSessionTime(
-                            getSessionDate(
-                              session
-                            )
-                          )}
-                        </span>
+                        <p className="mt-2 truncate text-sm font-semibold text-gray-900 dark:text-white">
+                          {session.subject || "No subject"}
+                        </p>
 
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] ${status.className}`}
-                        >
-                          <StatusIcon
-                            size={11}
-                          />
-
-                          {status.label}
-                        </span>
-
+                        <p className="mt-0.5 truncate text-xs text-gray-500 dark:text-zinc-500 sm:mt-1">
+                          {session.topic || "No topic"}
+                        </p>
                       </div>
 
-
-                      <p className="mt-2 truncate text-sm font-semibold text-gray-900 dark:text-white">
-                        {session.subject ||
-                          "No subject"}
-                      </p>
-
-                      <p className="mt-1 truncate text-xs text-gray-500 dark:text-zinc-500">
-                        {session.topic ||
-                          "No topic"}
-                      </p>
-
-                    </div>
-
-
-                    <div className="flex items-center justify-between border-t border-gray-100 pt-3 dark:border-zinc-800 sm:block sm:border-0 sm:pt-0 sm:text-right">
-
-                      <p className="text-sm font-semibold text-gray-900 dark:text-white">
-                        {formatStudyTime(
-                          Number(
-                            session.duration ||
-                            0
-                          )
-                        )}
-                      </p>
-
-                      <p className="mt-1 text-xs text-gray-400 dark:text-zinc-600">
-                        Study time
-                      </p>
-
+                      <div className="shrink-0 text-right">
+                        <p className="text-sm font-bold tabular-nums text-gray-900 dark:text-white sm:text-base">
+                          {formatStudyTime(Number(session.duration || 0))}
+                        </p>
+                        <p className="mt-0.5 text-[10px] text-gray-400 dark:text-zinc-600 sm:text-xs">
+                          Study time
+                        </p>
+                      </div>
                     </div>
 
                   </div>

@@ -1249,7 +1249,7 @@ function Syllabus() {
 
             </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:flex">
+            <div className="grid grid-cols-3 gap-2 sm:flex sm:gap-3">
 
               <ProgressStat
                 label="Completed"
@@ -1388,7 +1388,7 @@ function Syllabus() {
 
                       </div>
 
-                      <span className="hidden w-12 text-right text-sm font-semibold text-purple-600 dark:text-purple-400 sm:block">
+                      <span className="shrink-0 text-right text-xs font-bold text-purple-600 dark:text-purple-400 sm:w-12 sm:text-sm">
                         {
                           subjectStats.percentage
                         }%

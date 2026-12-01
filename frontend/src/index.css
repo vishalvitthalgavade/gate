@@ -76,16 +76,16 @@ button, input, select, textarea { font: inherit; }
 
 button, a, input, select, textarea {
   -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 button, a {
   transition:
-    transform .18s ease,
-    background-color .18s ease,
-    border-color .18s ease,
-    color .18s ease,
-    box-shadow .18s ease,
-    opacity .18s ease;
+    transform .16s cubic-bezier(.22,1,.36,1),
+    background-color .16s ease,
+    border-color .16s ease,
+    color .16s ease,
+    opacity .16s ease;
 }
 
 button:active:not(:disabled) { transform: translateY(1px) scale(.985); }
@@ -357,11 +357,18 @@ html.dark body {
 /* Slightly more intentional default content surfaces. */
 main .rounded-2xl.border,
 main .rounded-xl.border {
-  transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease, background-color .2s ease;
+  transition: border-color .2s ease, background-color .2s ease;
 }
 
-main .rounded-2xl.border:hover {
-  border-color: rgba(139,92,246,.16);
+@media (hover: hover) and (pointer: fine) {
+  main .rounded-2xl.border,
+  main .rounded-xl.border {
+    transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease, background-color .2s ease;
+  }
+
+  main .rounded-2xl.border:hover {
+    border-color: rgba(139,92,246,.22);
+  }
 }
 
 /* Premium CTA treatment without changing button semantics. */
@@ -669,13 +676,15 @@ html.dark main .rounded-2xl.border {
   box-shadow: 0 16px 42px rgba(0,0,0,.16);
 }
 
-main .rounded-2xl.border:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 16px 40px rgba(15,23,42,.07);
-  border-color: rgba(139,92,246,.22);
-}
-html.dark main .rounded-2xl.border:hover {
-  box-shadow: 0 18px 46px rgba(0,0,0,.23);
+@media (hover: hover) and (pointer: fine) {
+  main .rounded-2xl.border:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 16px 40px rgba(15,23,42,.07);
+    border-color: rgba(139,92,246,.22);
+  }
+  html.dark main .rounded-2xl.border:hover {
+    box-shadow: 0 18px 46px rgba(0,0,0,.23);
+  }
 }
 
 /* Don't lift dense containers or data tables. */
@@ -742,13 +751,27 @@ main .bg-gradient-to-r.from-purple-500 {
 }
 
 /* Mobile shell */
+.gate-mobile-bottom-nav {
+  padding-bottom: max(0.45rem, env(safe-area-inset-bottom));
+  box-shadow: 0 -10px 30px rgba(15,23,42,.07);
+}
+html.dark .gate-mobile-bottom-nav {
+  box-shadow: 0 -12px 34px rgba(0,0,0,.35);
+}
+
+.gate-sidebar {
+  will-change: transform;
+}
+
 @media (max-width: 767px) {
   .gate-main-content {
-    padding: 14px;
+    padding: 14px 14px calc(5.5rem + env(safe-area-inset-bottom));
+    overscroll-behavior-y: contain;
   }
 
   .gate-mobile-header {
     height: 60px;
+    padding-top: env(safe-area-inset-top);
     box-shadow: 0 8px 25px rgba(15,23,42,.05);
   }
 
@@ -1027,6 +1050,10 @@ html.dark .gate-skeleton::after {
     padding: 10px !important;
   }
 
+  .gate-mobile-bottom-nav {
+    display: none !important;
+  }
+
   /* Compact the page header so the content has usable landscape height. */
   main h1 {
     font-size: 1.25rem !important;
@@ -1215,6 +1242,10 @@ html.dark .gate-skeleton::after {
   .gate-main-content {
     min-height: calc(100dvh - 48px) !important;
     padding: 8px !important;
+  }
+
+  .gate-mobile-bottom-nav {
+    display: none !important;
   }
 
   .timer-landscape-content {

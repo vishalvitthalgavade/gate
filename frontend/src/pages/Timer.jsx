@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Timer as TimerIcon,
@@ -18,7 +18,7 @@ import {
 import { GATE_SYLLABUS } from "../data/syllabus";
 import { useStudy } from "../context/useStudy";
 import { useTheme } from "../context/ThemeContext";
-import { useTimer } from "../context/TimerContext";
+import { useTimerControls, useTimerTick } from "../context/TimerContext";
 import CustomSelect from "../components/CustomSelect";
 import ConfirmDialog from "../components/ConfirmDialog";
 
@@ -166,6 +166,166 @@ const MOTIVATIONAL_QUOTES = [
   { text: "Don't let one bad day define your journey.", author: "Unknown" }
 ];
 
+const ALL_SUBJECT_OPTIONS = [
+  { value: "", label: "Select Subject (optional)" },
+  ...Object.keys(GATE_SYLLABUS).map((subject) => ({ value: subject, label: subject })),
+];
+
+const MotivationalQuoteSection = memo(function MotivationalQuoteSection({ isDark }) {
+  const [quoteIndex, setQuoteIndex] = useState(() =>
+    Math.floor(Math.random() * MOTIVATIONAL_QUOTES.length)
+  );
+
+  return (
+    <section
+      aria-label="Motivational quote"
+      className={`relative mt-5 overflow-hidden rounded-2xl border p-5 sm:mt-6 sm:p-7 ${
+        isDark
+          ? "border-purple-500/20 bg-gradient-to-br from-purple-950/30 via-zinc-900/70 to-zinc-950"
+          : "border-purple-100 bg-gradient-to-br from-purple-50 via-white to-slate-50"
+      }`}
+    >
+      <div className="pointer-events-none absolute -right-16 -top-16 h-40 w-40 rounded-full bg-purple-500/10 blur-3xl" />
+      <div className="relative mx-auto flex max-w-3xl flex-col items-center text-center">
+        <div className={`mb-3.5 flex h-10 w-10 items-center justify-center rounded-full sm:mb-4 ${isDark ? "bg-purple-500/15 text-purple-300" : "bg-purple-100 text-purple-600"}`}>
+          <Quote size={18} aria-hidden="true" />
+        </div>
+
+        <p className={`text-[11px] font-semibold uppercase tracking-[0.2em] sm:text-xs ${isDark ? "text-purple-300/80" : "text-purple-600"}`}>
+          Focus thought
+        </p>
+
+        <blockquote
+          key={quoteIndex}
+          className={`mt-3 max-w-2xl text-base font-medium leading-relaxed sm:mt-4 sm:text-2xl ${isDark ? "text-white" : "text-slate-900"}`}
+        >
+          “{MOTIVATIONAL_QUOTES[quoteIndex].text}”
+        </blockquote>
+
+        <div className="mt-3.5 flex items-center justify-center gap-2 sm:mt-4">
+          <p className={`text-xs sm:text-sm ${isDark ? "text-zinc-400" : "text-slate-500"}`}>
+            — {MOTIVATIONAL_QUOTES[quoteIndex].author}
+          </p>
+          <span
+            aria-label={`Quote number ${quoteIndex + 1}`}
+            className={`text-[10px] font-medium tracking-wide ${isDark ? "text-zinc-600" : "text-slate-400"}`}
+          >
+            #{quoteIndex + 1}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setQuoteIndex((current) => {
+              if (MOTIVATIONAL_QUOTES.length <= 1) return current;
+              let next = Math.floor(Math.random() * MOTIVATIONAL_QUOTES.length);
+              while (next === current) {
+                next = Math.floor(Math.random() * MOTIVATIONAL_QUOTES.length);
+              }
+              return next;
+            });
+          }}
+          aria-label="Show another motivational quote"
+          title="New motivational quote"
+          className={`mt-5 flex h-11 w-11 items-center justify-center rounded-full border shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-95 focus:outline-none focus:ring-2 focus:ring-purple-500/40 sm:mt-6 sm:h-12 sm:w-12 ${
+            isDark
+              ? "border-purple-400/30 bg-purple-500/10 text-purple-300 hover:bg-purple-500/20"
+              : "border-purple-200 bg-white text-purple-600 hover:bg-purple-50"
+          }`}
+        >
+          <Shuffle size={18} aria-hidden="true" />
+        </button>
+      </div>
+    </section>
+  );
+});
+
+const TimerTitleSync = memo(function TimerTitleSync() {
+  const { timerMode, pomodoroRunning, simpleRunning } = useTimerControls();
+  const { pomodoroSeconds, simpleSeconds } = useTimerTick();
+
+  useEffect(() => {
+    if (timerMode === "pomodoro" && pomodoroRunning) {
+      document.title = `${formatShortTime(pomodoroSeconds)} • GATE CSE`;
+    } else if (timerMode === "simple" && simpleRunning) {
+      document.title = `${formatShortTime(simpleSeconds)} • GATE CSE`;
+    } else {
+      document.title = "GATE CSE Tracker";
+    }
+
+    return () => {
+      document.title = "GATE CSE Tracker";
+    };
+  }, [
+    timerMode,
+    pomodoroRunning,
+    pomodoroSeconds,
+    simpleRunning,
+    simpleSeconds,
+  ]);
+
+  return null;
+});
+
+const SimpleTimerDigits = memo(function SimpleTimerDigits({ simpleRunning, zenMode, isFullscreen }) {
+  const { simpleSeconds } = useTimerTick();
+
+  return (
+    <div
+      className={`whitespace-nowrap font-bold tabular-nums tracking-tight text-slate-900 dark:text-white gate-timer-digits transition-all duration-300 ${
+        simpleRunning ? "gate-timer-live" : ""
+      } ${
+        zenMode ? "gate-zen-blur select-none" : ""
+      } ${
+        isFullscreen
+          ? "text-[clamp(3.25rem,14vw,11rem)] leading-none"
+          : "text-[clamp(2.6rem,13vw,4.5rem)] leading-none"
+      }`}
+      aria-label={zenMode ? "Timer hidden in Zen mode" : `Elapsed time ${formatTime(simpleSeconds)}`}
+    >
+      {formatTime(simpleSeconds)}
+    </div>
+  );
+});
+
+const SimpleSaveButton = memo(function SimpleSaveButton({ onSave }) {
+  const { simpleSeconds } = useTimerTick();
+
+  return (
+    <button
+      type="button"
+      onClick={onSave}
+      disabled={simpleSeconds === 0}
+      className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-slate-200 px-4 py-3 text-sm font-semibold text-slate-900 transition hover:bg-slate-300 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-800 dark:text-white dark:hover:bg-zinc-700 sm:px-5"
+    >
+      <Square size={18} />
+      Save
+    </button>
+  );
+});
+
+const PomodoroTimerDigits = memo(function PomodoroTimerDigits({ pomodoroRunning, zenMode, isFullscreen }) {
+  const { pomodoroSeconds } = useTimerTick();
+
+  return (
+    <div
+      className={`whitespace-nowrap font-bold tabular-nums tracking-tight text-slate-900 dark:text-white gate-timer-digits transition-all duration-300 ${
+        pomodoroRunning ? "gate-timer-live" : ""
+      } ${
+        zenMode ? "gate-zen-blur select-none" : ""
+      } ${
+        isFullscreen
+          ? "text-[clamp(3.75rem,16vw,12rem)] leading-none"
+          : "text-[clamp(3.25rem,16vw,5.75rem)] leading-none"
+      }`}
+      aria-label={zenMode ? "Timer hidden in Zen mode" : `Remaining time ${formatShortTime(pomodoroSeconds)}`}
+    >
+      {formatShortTime(pomodoroSeconds)}
+    </div>
+  );
+});
+
 function Timer() {
   const { theme } = useTheme();
   const { pomodoroSettings, updatePomodoroSettings } = useStudy();
@@ -176,14 +336,12 @@ function Timer() {
     selectedTopic,
     handleSubjectChange,
     setSelectedTopic,
-    simpleSeconds,
     simpleRunning,
     startSimpleTimer,
     pauseSimpleTimer,
     stopSimpleTimer,
     resetSimpleTimer,
     pomodoroMode,
-    pomodoroSeconds,
     pomodoroRunning,
     completedPomodoros,
     startPomodoro,
@@ -195,7 +353,7 @@ function Timer() {
     timerConflict,
     takeOverTimer,
     dismissTimerConflict,
-  } = useTimer();
+  } = useTimerControls();
 
   const isDark = theme === "dark";
   const [showSettings, setShowSettings] = useState(false);
@@ -206,7 +364,6 @@ function Timer() {
   const [takeoverMinutes, setTakeoverMinutes] = useState("");
   const [takeoverSubmitting, setTakeoverSubmitting] = useState(false);
   const [takeoverError, setTakeoverError] = useState("");
-  const [quoteIndex, setQuoteIndex] = useState(() => Math.floor(Math.random() * MOTIVATIONAL_QUOTES.length));
 
   const availableTopics = useMemo(() => {
     if (!selectedSubject) {
@@ -215,6 +372,14 @@ function Timer() {
 
     return Object.values(GATE_SYLLABUS[selectedSubject] || {}).flat();
   }, [selectedSubject]);
+
+  const topicOptions = useMemo(
+    () => [
+      { value: "", label: selectedSubject ? "Select Topic" : "Select subject first" },
+      ...availableTopics.map((topic) => ({ value: topic, label: topic })),
+    ],
+    [availableTopics, selectedSubject]
+  );
 
   useEffect(() => {
     if (!timerConflict) {
@@ -362,34 +527,15 @@ function Timer() {
     timerMode,
   ]);
 
-  useEffect(() => {
-    if (timerMode === "pomodoro" && pomodoroRunning) {
-      document.title = `${formatShortTime(pomodoroSeconds)} • GATE CSE`;
-    } else if (timerMode === "simple" && simpleRunning) {
-      document.title = `${formatShortTime(simpleSeconds)} • GATE CSE`;
-    } else {
-      document.title = "GATE CSE Tracker";
-    }
-
-    return () => {
-      document.title = "GATE CSE Tracker";
-    };
-  }, [
-    timerMode,
-    pomodoroRunning,
-    pomodoroSeconds,
-    simpleRunning,
-    simpleSeconds,
-  ]);
-
   return (
     <div
-      className={`min-h-screen w-full overflow-x-hidden transition-colors duration-300 ${
+      className={`min-h-full w-full overflow-x-hidden transition-colors duration-300 ${
         isDark
-          ? "bg-zinc-950 text-slate-900 dark:text-white"
-          : "bg-slate-50 text-slate-900"
+          ? "text-white"
+          : "text-slate-900"
       }`}
     >
+      <TimerTitleSync />
       {timerConflict && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-950 p-5 shadow-2xl sm:p-6">
@@ -455,8 +601,8 @@ function Timer() {
         </div>
       )}
 
-      <div className="mx-auto w-full max-w-5xl px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
-        <div className="mb-5 sm:mb-6">
+      <div className="mx-auto w-full max-w-5xl px-0.5 py-1 sm:px-4 sm:py-4 lg:px-6">
+        <div className="mb-4 sm:mb-6">
           <div className="flex items-center gap-3">
             <div className="shrink-0 rounded-xl bg-purple-600/15 p-2.5 sm:p-3">
               <TimerIcon
@@ -473,15 +619,15 @@ function Timer() {
               <h1 className="text-xl font-bold text-slate-900 dark:text-white sm:text-3xl">
                 Study Timer
               </h1>
-              <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-zinc-500 sm:text-sm">
-                Press Space to start or pause. The timer keeps running if you
-                leave this page.
+              <p className="mt-0.5 text-xs leading-5 text-slate-500 dark:text-zinc-500 sm:mt-1 sm:text-sm">
+                <span className="hidden sm:inline">Press Space to start or pause. </span>
+                The timer keeps running if you leave this page.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-white p-1.5 dark:border-zinc-800 dark:bg-zinc-900/60 sm:mb-6 sm:gap-2 sm:p-2">
+        <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-white p-1.5 dark:border-zinc-800 dark:bg-zinc-900/60 sm:mb-6 sm:gap-2 sm:p-2">
           <button
             type="button"
             onClick={() => changeTimerMode("simple")}
@@ -507,9 +653,9 @@ function Timer() {
           </button>
         </div>
 
-        <div className="mb-5 grid grid-cols-1 gap-3 sm:mb-6 sm:grid-cols-2 sm:gap-4">
+        <div className="mb-4 grid grid-cols-1 gap-3 sm:mb-6 sm:grid-cols-2 sm:gap-4">
           <div>
-            <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-zinc-300">
+            <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-zinc-300 sm:mb-2 sm:text-sm">
               Subject
             </label>
             <CustomSelect
@@ -517,15 +663,12 @@ function Timer() {
               value={selectedSubject}
               onChange={handleSubjectChange}
               placeholder="Select Subject (optional)"
-              options={[
-                { value: "", label: "Select Subject (optional)" },
-                ...Object.keys(GATE_SYLLABUS).map((subject) => ({ value: subject, label: subject })),
-              ]}
+              options={ALL_SUBJECT_OPTIONS}
             />
           </div>
 
           <div>
-            <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-zinc-300">
+            <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-zinc-300 sm:mb-2 sm:text-sm">
               Topic
             </label>
             <CustomSelect
@@ -534,10 +677,7 @@ function Timer() {
               onChange={setSelectedTopic}
               disabled={!selectedSubject}
               placeholder={selectedSubject ? "Select Topic" : "Select subject first"}
-              options={[
-                { value: "", label: selectedSubject ? "Select Topic" : "Select subject first" },
-                ...availableTopics.map((topic) => ({ value: topic, label: topic })),
-              ]}
+              options={topicOptions}
             />
           </div>
         </div>
@@ -572,8 +712,8 @@ function Timer() {
               type="button"
               onClick={toggleFullscreen}
               title={isFullscreen ? "Exit fullscreen" : "Fullscreen timer"}
-            className="flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-600 backdrop-blur transition hover:border-purple-500/50 hover:bg-slate-200 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-400 dark:hover:text-white"
-          >
+              className="flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-600 backdrop-blur transition hover:border-purple-500/50 hover:bg-slate-200 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-400 dark:hover:text-white"
+            >
               {isFullscreen ? (
                 <>
                   <Minimize size={17} />
@@ -601,20 +741,11 @@ function Timer() {
                   Regular Study Timer
                 </p>
 
-                <div
-                  className={`break-all font-bold tabular-nums text-slate-900 dark:text-white gate-timer-digits transition-all duration-300 ${
-                    simpleRunning ? "gate-timer-live" : ""
-                  } ${
-                    zenMode ? "gate-zen-blur select-none" : ""
-                  } ${
-                    isFullscreen
-                      ? "text-7xl sm:text-9xl md:text-[12rem]"
-                      : "text-4xl sm:text-7xl"
-                  }`}
-                  aria-label={zenMode ? "Timer hidden in Zen mode" : `Elapsed time ${formatTime(simpleSeconds)}`}
-                >
-                  {formatTime(simpleSeconds)}
-                </div>
+                <SimpleTimerDigits
+                  simpleRunning={simpleRunning}
+                  zenMode={zenMode}
+                  isFullscreen={isFullscreen}
+                />
 
                 <p className="mx-auto mt-3 max-w-full truncate px-2 text-xs text-slate-500 dark:text-zinc-500 sm:mt-4 sm:text-sm">
                   {selectedSubject
@@ -630,7 +761,7 @@ function Timer() {
                       type="button"
                       onClick={startSimpleTimer}
                       disabled={pomodoroRunning}
-                      className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-purple-600/15 transition hover:bg-purple-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 sm:px-5"
+                      className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-purple-600/15 transition hover:bg-purple-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 sm:px-5"
                     >
                       <Play size={18} />
                       Start
@@ -639,22 +770,14 @@ function Timer() {
                     <button
                       type="button"
                       onClick={pauseSimpleTimer}
-                      className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-yellow-500 px-4 py-3 text-sm font-semibold text-slate-900 transition hover:bg-yellow-400 active:scale-[0.98] sm:px-5"
+                      className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-yellow-500 px-4 py-3 text-sm font-semibold text-slate-900 transition hover:bg-yellow-400 active:scale-[0.98] sm:px-5"
                     >
                       <Pause size={18} />
                       Pause
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={stopSimpleTimer}
-                    disabled={simpleSeconds === 0}
-                    className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-slate-200 px-4 py-3 text-sm font-semibold text-slate-900 transition hover:bg-slate-300 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-800 dark:text-white dark:hover:bg-zinc-700 sm:px-5"
-                  >
-                    <Square size={18} />
-                    Save
-                  </button>
+                  <SimpleSaveButton onSave={stopSimpleTimer} />
 
                   <button
                     type="button"
@@ -671,7 +794,7 @@ function Timer() {
             {timerMode === "pomodoro" && (
               <div className="w-full pt-12 text-center sm:pt-10">
                 <div className="mb-4 flex items-center justify-center gap-2">
-                  <span className="rounded-full bg-purple-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-purple-400">
+                  <span className="rounded-full bg-purple-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-purple-500 dark:text-purple-400">
                     {pomodoroMode === "study"
                       ? "Focus"
                       : pomodoroMode === "shortBreak"
@@ -680,20 +803,11 @@ function Timer() {
                   </span>
                 </div>
 
-                <div
-                  className={`font-bold tabular-nums text-slate-900 dark:text-white gate-timer-digits transition-all duration-300 ${
-                    pomodoroRunning ? "gate-timer-live" : ""
-                  } ${
-                    zenMode ? "gate-zen-blur select-none" : ""
-                  } ${
-                    isFullscreen
-                      ? "text-8xl sm:text-9xl md:text-[13rem]"
-                      : "text-6xl sm:text-8xl"
-                  }`}
-                  aria-label={zenMode ? "Timer hidden in Zen mode" : `Remaining time ${formatShortTime(pomodoroSeconds)}`}
-                >
-                  {formatShortTime(pomodoroSeconds)}
-                </div>
+                <PomodoroTimerDigits
+                  pomodoroRunning={pomodoroRunning}
+                  zenMode={zenMode}
+                  isFullscreen={isFullscreen}
+                />
 
                 <p className="mx-auto mt-3 max-w-full truncate px-2 text-xs text-slate-500 dark:text-zinc-500 sm:mt-4 sm:text-sm">
                   Completed: {completedPomodoros} pomodoros
@@ -705,7 +819,7 @@ function Timer() {
                       type="button"
                       onClick={startPomodoro}
                       disabled={simpleRunning}
-                      className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-purple-600/15 transition hover:bg-purple-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 sm:px-5"
+                      className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-purple-600/15 transition hover:bg-purple-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 sm:px-5"
                     >
                       <Play size={18} />
                       Start
@@ -714,7 +828,7 @@ function Timer() {
                     <button
                       type="button"
                       onClick={pausePomodoro}
-                      className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-yellow-500 px-4 py-3 text-sm font-semibold text-slate-900 transition hover:bg-yellow-400 active:scale-[0.98] sm:px-5"
+                      className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-yellow-500 px-4 py-3 text-sm font-semibold text-slate-900 transition hover:bg-yellow-400 active:scale-[0.98] sm:px-5"
                     >
                       <Pause size={18} />
                       Pause
@@ -724,7 +838,7 @@ function Timer() {
                   <button
                     type="button"
                     onClick={skipPomodoro}
-                    className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-slate-200 px-5 py-3 font-semibold text-slate-900 transition hover:bg-slate-300 dark:bg-zinc-800 dark:text-white dark:hover:bg-zinc-700"
+                    className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-slate-200 px-5 py-3 text-sm font-semibold text-slate-900 transition hover:bg-slate-300 dark:bg-zinc-800 dark:text-white dark:hover:bg-zinc-700"
                   >
                     <SkipForward size={18} />
                     Skip
@@ -751,9 +865,9 @@ function Timer() {
                   </button>
 
                   {showSettings && (
-                    <div className="mx-auto mt-5 grid max-w-2xl grid-cols-1 gap-4 text-left sm:grid-cols-2">
+                    <div className="mx-auto mt-5 grid max-w-2xl grid-cols-2 gap-3 text-left sm:gap-4">
                       <SettingInput
-                        label="Study (minutes)"
+                        label="Study (min)"
                         value={pomodoroSettings.study}
                         onChange={(value) =>
                           updatePomodoroSettings({ study: value })
@@ -777,7 +891,7 @@ function Timer() {
                         disabled={isRunning}
                       />
                       <SettingInput
-                        label="Sessions Before Long Break"
+                        label="Sessions / Long"
                         value={pomodoroSettings.sessionsBeforeLongBreak}
                         onChange={(value) =>
                           updatePomodoroSettings({
@@ -794,67 +908,7 @@ function Timer() {
           </div>
         </div>
 
-        <section
-          aria-label="Motivational quote"
-          className={`relative mt-5 overflow-hidden rounded-2xl border p-5 sm:mt-6 sm:p-7 ${
-            isDark
-              ? "border-purple-500/20 bg-gradient-to-br from-purple-950/30 via-zinc-900/70 to-zinc-950"
-              : "border-purple-100 bg-gradient-to-br from-purple-50 via-white to-slate-50"
-          }`}
-        >
-          <div className="pointer-events-none absolute -right-16 -top-16 h-40 w-40 rounded-full bg-purple-500/10 blur-3xl" />
-          <div className="relative mx-auto flex max-w-3xl flex-col items-center text-center">
-            <div className={`mb-4 flex h-10 w-10 items-center justify-center rounded-full ${isDark ? "bg-purple-500/15 text-purple-300" : "bg-purple-100 text-purple-600"}`}>
-              <Quote size={18} aria-hidden="true" />
-            </div>
-
-            <p className={`text-xs font-semibold uppercase tracking-[0.2em] ${isDark ? "text-purple-300/80" : "text-purple-600"}`}>
-              Focus thought
-            </p>
-
-            <blockquote
-              key={quoteIndex}
-              className={`mt-4 max-w-2xl text-lg font-medium leading-relaxed sm:text-2xl ${isDark ? "text-white" : "text-slate-900"}`}
-            >
-              “{MOTIVATIONAL_QUOTES[quoteIndex].text}”
-            </blockquote>
-
-            <div className="mt-4 flex items-center justify-center gap-2">
-              <p className={`text-sm ${isDark ? "text-zinc-400" : "text-slate-500"}`}>
-                — {MOTIVATIONAL_QUOTES[quoteIndex].author}
-              </p>
-              <span
-                aria-label={`Quote number ${quoteIndex + 1}`}
-                className={`text-[10px] font-medium tracking-wide ${isDark ? "text-zinc-600" : "text-slate-400"}`}
-              >
-                #{quoteIndex + 1}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setQuoteIndex((current) => {
-                  if (MOTIVATIONAL_QUOTES.length <= 1) return current;
-                  let next = Math.floor(Math.random() * MOTIVATIONAL_QUOTES.length);
-                  while (next === current) {
-                    next = Math.floor(Math.random() * MOTIVATIONAL_QUOTES.length);
-                  }
-                  return next;
-                });
-              }}
-              aria-label="Show another motivational quote"
-              title="New motivational quote"
-              className={`mt-6 flex h-12 w-12 items-center justify-center rounded-full border shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-95 focus:outline-none focus:ring-2 focus:ring-purple-500/40 ${
-                isDark
-                  ? "border-purple-400/30 bg-purple-500/10 text-purple-300 hover:bg-purple-500/20"
-                  : "border-purple-200 bg-white text-purple-600 hover:bg-purple-50"
-              }`}
-            >
-              <Shuffle size={18} aria-hidden="true" />
-            </button>
-          </div>
-        </section>
+        <MotivationalQuoteSection isDark={isDark} />
       </div>
 
       <ConfirmDialog

@@ -24,6 +24,17 @@ import { useTheme } from "../context/ThemeContext";
    HELPERS
 ========================================================= */
 
+const DATE_FORMATTER = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
+const TIME_FORMATTER = new Intl.DateTimeFormat("en-IN", {
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 function formatDuration(seconds) {
   const totalSeconds = Math.max(0, Number(seconds) || 0);
   const hours = Math.floor(totalSeconds / 3600);
@@ -41,11 +52,7 @@ function formatDate(dateValue) {
   const date = new Date(dateValue);
   if (Number.isNaN(date.getTime())) return "Unknown date";
 
-  return date.toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
+  return DATE_FORMATTER.format(date);
 }
 
 function formatTime(dateValue) {
@@ -54,10 +61,7 @@ function formatTime(dateValue) {
   const date = new Date(dateValue);
   if (Number.isNaN(date.getTime())) return "--";
 
-  return date.toLocaleTimeString("en-IN", {
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  return TIME_FORMATTER.format(date);
 }
 
 function getDisplayTimeRange(session) {
@@ -252,8 +256,24 @@ export default function History() {
 
   useEffect(() => {
     fetchActiveStudy();
-    const interval = window.setInterval(fetchActiveStudy, 10_000);
-    return () => window.clearInterval(interval);
+
+    const interval = window.setInterval(() => {
+      if (!document.hidden) {
+        fetchActiveStudy();
+      }
+    }, 10_000);
+
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        fetchActiveStudy();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
   }, [fetchActiveStudy]);
 
   const [filterType, setFilterType] = useState("all");
@@ -606,14 +626,14 @@ export default function History() {
                   <h1 className="truncate text-lg font-bold leading-tight tracking-tight text-gray-900 dark:text-white sm:text-2xl lg:text-3xl">
                     Study History
                   </h1>
-                  <p className="mt-0.5 line-clamp-1 text-[9px] leading-4 text-gray-500 dark:text-zinc-500 sm:mt-1 sm:text-sm">
+                  <p className="mt-0.5 line-clamp-1 text-xs leading-4 text-gray-500 dark:text-zinc-500 sm:mt-1 sm:text-sm">
                     Your completed study sessions from the last 7 days
                   </p>
                 </div>
               </div>
 
               <div
-                className={`self-start flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[9px] font-medium sm:self-auto sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
+                className={`self-start flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium sm:self-auto sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
                   isOnline
                     ? "border-green-500/20 bg-green-500/10 text-green-600 dark:text-green-400"
                     : "border-yellow-500/20 bg-yellow-500/10 text-yellow-600 dark:text-yellow-400"
@@ -659,37 +679,37 @@ export default function History() {
 
           {/* =================================================
               ANALYTICS — 3 CARDS
-              Mobile: 3 compact columns
+              Mobile: crisp 2-col + full-width 3rd card
               Laptop: 3 roomy columns
           ================================================= */}
-          <section className="grid min-w-0 grid-cols-3 gap-1.5 sm:gap-4 lg:gap-6">
+          <section className="grid min-w-0 grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4 lg:gap-6">
             {/* WEEKLY */}
-            <div className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white p-2 shadow-sm dark:border-zinc-800 dark:bg-zinc-950 sm:rounded-2xl sm:p-5 lg:p-6">
+            <div className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white p-3.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-950 sm:rounded-2xl sm:p-5 lg:p-6">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="line-clamp-2 min-h-[22px] break-words text-[8px] leading-[10px] font-medium text-gray-500 dark:text-zinc-500 sm:min-h-0 sm:text-sm sm:leading-normal">
+                  <p className="truncate text-[11px] font-medium text-gray-500 dark:text-zinc-500 sm:text-sm">
                     Weekly Average
                   </p>
-                  <p className="mt-1 text-[14px] font-bold leading-tight text-gray-900 dark:text-white sm:mt-2 sm:text-2xl">
+                  <p className="mt-1 text-lg font-bold leading-tight text-gray-900 dark:text-white sm:mt-2 sm:text-2xl">
                     {formatDuration(Math.round(weeklyStats.averageSeconds))}
                   </p>
                 </div>
 
-                <div className="hidden shrink-0 rounded-xl bg-purple-500/10 p-2 sm:block">
+                <div className="shrink-0 rounded-xl bg-purple-500/10 p-2">
                   <TrendingUp
-                    size={19}
+                    size={17}
                     className="text-purple-500 dark:text-purple-400"
                   />
                 </div>
               </div>
 
-              <div className="mt-1.5 sm:mt-5">
-                <div className="flex items-center justify-between gap-2 text-[8px] text-gray-500 dark:text-zinc-500 sm:text-xs">
-                  <span>Sunday</span>
-                  <span>Saturday</span>
+              <div className="mt-3 sm:mt-5">
+                <div className="flex items-center justify-between gap-2 text-[10px] text-gray-500 dark:text-zinc-500 sm:text-xs">
+                  <span>Sun</span>
+                  <span>Sat</span>
                 </div>
 
-                <div className="mt-1 h-1 overflow-hidden rounded-full bg-gray-100 dark:bg-zinc-800 sm:mt-2 sm:h-2">
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-gray-100 dark:bg-zinc-800 sm:mt-2 sm:h-2">
                   <div
                     className="h-full rounded-full bg-purple-500 transition-all"
                     style={{
@@ -705,33 +725,33 @@ export default function History() {
                   />
                 </div>
 
-                <p className="mt-1 line-clamp-2 break-words text-[7px] leading-[9px] text-gray-400 dark:text-zinc-600 sm:mt-2 sm:text-xs">
+                <p className="mt-1.5 truncate text-[10px] text-gray-400 dark:text-zinc-600 sm:mt-2 sm:text-xs">
                   {weeklyStats.studyDays} of 7 days studied
                 </p>
               </div>
             </div>
 
             {/* MONTHLY */}
-            <div className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white p-2 shadow-sm dark:border-zinc-800 dark:bg-zinc-950 sm:rounded-2xl sm:p-5 lg:p-6">
+            <div className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white p-3.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-950 sm:rounded-2xl sm:p-5 lg:p-6">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="line-clamp-2 min-h-[22px] break-words text-[8px] leading-[10px] font-medium text-gray-500 dark:text-zinc-500 sm:min-h-0 sm:text-sm sm:leading-normal">
+                  <p className="truncate text-[11px] font-medium text-gray-500 dark:text-zinc-500 sm:text-sm">
                     Monthly Total
                   </p>
-                  <p className="mt-1 text-[14px] font-bold leading-tight text-gray-900 dark:text-white sm:mt-2 sm:text-2xl">
+                  <p className="mt-1 text-lg font-bold leading-tight text-gray-900 dark:text-white sm:mt-2 sm:text-2xl">
                     {formatDuration(monthlyTotal)}
                   </p>
                 </div>
 
-                <div className="hidden shrink-0 rounded-xl bg-blue-500/10 p-2 sm:block">
+                <div className="shrink-0 rounded-xl bg-blue-500/10 p-2">
                   <BarChart3
-                    size={19}
+                    size={17}
                     className="text-blue-500 dark:text-blue-400"
                   />
                 </div>
               </div>
 
-              <p className="mt-2 line-clamp-2 break-words text-[7px] leading-[9px] text-gray-400 dark:text-zinc-600 sm:mt-6 sm:text-xs">
+              <p className="mt-4 truncate text-[10px] text-gray-400 dark:text-zinc-600 sm:mt-6 sm:text-xs">
                 {new Date().toLocaleDateString("en-IN", {
                   month: "long",
                   year: "numeric",
@@ -740,26 +760,26 @@ export default function History() {
             </div>
 
             {/* ALL TIME */}
-            <div className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white p-2 shadow-sm dark:border-zinc-800 dark:bg-zinc-950 sm:rounded-2xl sm:p-5 lg:p-6">
+            <div className="col-span-2 min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white p-3.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-950 sm:col-span-1 sm:rounded-2xl sm:p-5 lg:p-6">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="line-clamp-2 min-h-[22px] break-words text-[8px] leading-[10px] font-medium text-gray-500 dark:text-zinc-500 sm:min-h-0 sm:text-sm sm:leading-normal">
+                  <p className="truncate text-[11px] font-medium text-gray-500 dark:text-zinc-500 sm:text-sm">
                     Total Time Studied
                   </p>
-                  <p className="mt-1 text-[14px] font-bold leading-tight text-gray-900 dark:text-white sm:mt-2 sm:text-2xl">
+                  <p className="mt-1 text-lg font-bold leading-tight text-gray-900 dark:text-white sm:mt-2 sm:text-2xl">
                     {formatDuration(totalTimeStudied)}
                   </p>
                 </div>
 
-                <div className="hidden shrink-0 rounded-xl bg-green-500/10 p-2 sm:block">
+                <div className="shrink-0 rounded-xl bg-green-500/10 p-2">
                   <Clock3
-                    size={19}
+                    size={17}
                     className="text-green-500 dark:text-green-400"
                   />
                 </div>
               </div>
 
-              <p className="mt-2 line-clamp-2 break-words text-[7px] leading-[9px] text-gray-400 dark:text-zinc-600 sm:mt-6 sm:text-xs">
+              <p className="mt-2 truncate text-[10px] text-gray-400 dark:text-zinc-600 sm:mt-6 sm:text-xs">
                 All saved study sessions
               </p>
             </div>
@@ -768,12 +788,12 @@ export default function History() {
           {/* =================================================
               SUMMARY — 3 CARDS
           ================================================= */}
-          <section className="grid min-w-0 grid-cols-3 gap-1.5 sm:gap-4 lg:gap-6">
+          <section className="grid min-w-0 grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4 lg:gap-6">
             {/* SESSIONS */}
-            <div className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white p-2 shadow-sm dark:border-zinc-800 dark:bg-zinc-950 sm:rounded-2xl sm:p-5 lg:p-6">
+            <div className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white p-3.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-950 sm:rounded-2xl sm:p-5 lg:p-6">
               <div className="mb-1.5 flex items-start justify-between gap-1 sm:mb-4">
-                <p className="line-clamp-2 min-h-[22px] break-words text-[8px] leading-[10px] font-medium text-gray-500 dark:text-zinc-500 sm:min-h-0 sm:text-sm sm:leading-normal">
-                  Last 7 Days · Sessions
+                <p className="truncate text-[11px] font-medium text-gray-500 dark:text-zinc-500 sm:text-sm">
+                  7 Days · Sessions
                 </p>
                 <div className="hidden shrink-0 rounded-xl bg-purple-500/10 p-2 sm:block">
                   <HistoryIcon
@@ -783,20 +803,20 @@ export default function History() {
                 </div>
               </div>
 
-              <p className="text-[15px] font-bold leading-tight text-gray-900 dark:text-white sm:text-2xl">
+              <p className="text-lg font-bold leading-tight text-gray-900 dark:text-white sm:text-2xl">
                 {filteredSessions.length}
               </p>
 
-              <p className="mt-1 line-clamp-2 break-words text-[7px] leading-[9px] text-gray-400 dark:text-zinc-600 sm:text-xs">
+              <p className="mt-1 truncate text-[10px] text-gray-400 dark:text-zinc-600 sm:text-xs">
                 Matching your filters
               </p>
             </div>
 
             {/* STUDY */}
-            <div className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white p-2 shadow-sm dark:border-zinc-800 dark:bg-zinc-950 sm:rounded-2xl sm:p-5 lg:p-6">
+            <div className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white p-3.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-950 sm:rounded-2xl sm:p-5 lg:p-6">
               <div className="mb-1.5 flex items-start justify-between gap-1 sm:mb-4">
-                <p className="line-clamp-2 min-h-[22px] break-words text-[8px] leading-[10px] font-medium text-gray-500 dark:text-zinc-500 sm:min-h-0 sm:text-sm sm:leading-normal">
-                  Last 7 Days · Study
+                <p className="truncate text-[11px] font-medium text-gray-500 dark:text-zinc-500 sm:text-sm">
+                  7 Days · Study
                 </p>
                 <div className="hidden shrink-0 rounded-xl bg-blue-500/10 p-2 sm:block">
                   <Clock3
@@ -806,20 +826,20 @@ export default function History() {
                 </div>
               </div>
 
-              <p className="text-[15px] font-bold leading-tight text-gray-900 dark:text-white sm:text-2xl">
+              <p className="text-lg font-bold leading-tight text-gray-900 dark:text-white sm:text-2xl">
                 {studySessionCount}
               </p>
 
-              <p className="mt-1 line-clamp-2 break-words text-[7px] leading-[9px] text-gray-400 dark:text-zinc-600 sm:text-xs">
+              <p className="mt-1 truncate text-[10px] text-gray-400 dark:text-zinc-600 sm:text-xs">
                 Pomodoro + regular study
               </p>
             </div>
 
             {/* FILTERED TIME */}
-            <div className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white p-2 shadow-sm dark:border-zinc-800 dark:bg-zinc-950 sm:rounded-2xl sm:p-5 lg:p-6">
+            <div className="col-span-2 min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white p-3.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-950 sm:col-span-1 sm:rounded-2xl sm:p-5 lg:p-6">
               <div className="mb-1.5 flex items-start justify-between gap-1 sm:mb-4">
-                <p className="line-clamp-2 min-h-[22px] break-words text-[8px] leading-[10px] font-medium text-gray-500 dark:text-zinc-500 sm:min-h-0 sm:text-sm sm:leading-normal">
-                  Last 7 Days · Study Time
+                <p className="truncate text-[11px] font-medium text-gray-500 dark:text-zinc-500 sm:text-sm">
+                  7 Days · Study Time
                 </p>
                 <div className="hidden shrink-0 rounded-xl bg-green-500/10 p-2 sm:block">
                   <CalendarDays
@@ -829,11 +849,11 @@ export default function History() {
                 </div>
               </div>
 
-              <p className="text-[15px] font-bold leading-tight text-gray-900 dark:text-white sm:text-2xl">
+              <p className="text-lg font-bold leading-tight text-gray-900 dark:text-white sm:text-2xl">
                 {formatDuration(filteredTotalDuration)}
               </p>
 
-              <p className="mt-1 line-clamp-2 break-words text-[7px] leading-[9px] text-gray-400 dark:text-zinc-600 sm:text-xs">
+              <p className="mt-1 truncate text-[10px] text-gray-400 dark:text-zinc-600 sm:text-xs">
                 Time represented by filters
               </p>
             </div>

@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { openDB } from "idb";
@@ -23,59 +24,86 @@ const STORES = {
   pendingSettings: "pendingSettings",
 };
 
-async function getDB() {
-  return openDB(DB_NAME, DB_VERSION, {
-    upgrade(db) {
-      if (!db.objectStoreNames.contains(STORES.sessions)) {
-        const store = db.createObjectStore(STORES.sessions, {
-          keyPath: "id",
-        });
+let dbPromise = null;
 
-        store.createIndex("userId", "userId");
-        store.createIndex("createdAt", "createdAt");
-      }
+function getDB() {
+  if (!dbPromise) {
+    dbPromise = openDB(DB_NAME, DB_VERSION, {
+      upgrade(db) {
+        if (!db.objectStoreNames.contains(STORES.sessions)) {
+          const store = db.createObjectStore(STORES.sessions, {
+            keyPath: "id",
+          });
 
-      if (!db.objectStoreNames.contains(STORES.pendingSessions)) {
-        const store = db.createObjectStore(STORES.pendingSessions, {
-          keyPath: "clientId",
-        });
+          store.createIndex("userId", "userId");
+          store.createIndex("createdAt", "createdAt");
+        }
 
-        store.createIndex("userId", "userId");
-      }
+        if (!db.objectStoreNames.contains(STORES.pendingSessions)) {
+          const store = db.createObjectStore(STORES.pendingSessions, {
+            keyPath: "clientId",
+          });
 
-      if (!db.objectStoreNames.contains(STORES.completedTopics)) {
-        const store = db.createObjectStore(STORES.completedTopics, {
-          keyPath: "key",
-        });
+          store.createIndex("userId", "userId");
+        }
 
-        store.createIndex("userId", "userId");
-      }
+        if (!db.objectStoreNames.contains(STORES.completedTopics)) {
+          const store = db.createObjectStore(STORES.completedTopics, {
+            keyPath: "key",
+          });
 
-      if (!db.objectStoreNames.contains(STORES.pendingTopics)) {
-        const store = db.createObjectStore(STORES.pendingTopics, {
-          keyPath: "key",
-        });
+          store.createIndex("userId", "userId");
+        }
 
-        store.createIndex("userId", "userId");
-      }
+        if (!db.objectStoreNames.contains(STORES.pendingTopics)) {
+          const store = db.createObjectStore(STORES.pendingTopics, {
+            keyPath: "key",
+          });
 
-      if (!db.objectStoreNames.contains(STORES.settings)) {
-        const store = db.createObjectStore(STORES.settings, {
-          keyPath: "key",
-        });
+          store.createIndex("userId", "userId");
+        }
 
-        store.createIndex("userId", "userId");
-      }
+        if (!db.objectStoreNames.contains(STORES.settings)) {
+          const store = db.createObjectStore(STORES.settings, {
+            keyPath: "key",
+          });
 
-      if (!db.objectStoreNames.contains(STORES.pendingSettings)) {
-        const store = db.createObjectStore(STORES.pendingSettings, {
-          keyPath: "key",
-        });
+          store.createIndex("userId", "userId");
+        }
 
-        store.createIndex("userId", "userId");
-      }
-    },
-  });
+        if (!db.objectStoreNames.contains(STORES.pendingSettings)) {
+          const store = db.createObjectStore(STORES.pendingSettings, {
+            keyPath: "key",
+          });
+
+          store.createIndex("userId", "userId");
+        }
+      },
+    }).catch((error) => {
+      dbPromise = null;
+      throw error;
+    });
+  }
+
+  return dbPromise;
+}
+
+async function putManyInStore(db, storeName, items) {
+  if (!items.length) return;
+  const tx = db.transaction(storeName, "readwrite");
+  await Promise.all([
+    ...items.map((item) => tx.store.put(item)),
+    tx.done,
+  ]);
+}
+
+async function deleteManyInStore(db, storeName, keys) {
+  if (!keys.length) return;
+  const tx = db.transaction(storeName, "readwrite");
+  await Promise.all([
+    ...keys.map((key) => tx.store.delete(key)),
+    tx.done,
+  ]);
 }
 
 function createClientId() {
@@ -128,6 +156,13 @@ export function StudyProvider({ children }) {
       ? navigator.onLine
       : true
   );
+
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const pomodoroSettingsRef = useRef(pomodoroSettings);
+  pomodoroSettingsRef.current = pomodoroSettings;
+  const syncPromiseRef = useRef(null);
+  const refreshPromiseRef = useRef(null);
 
   /*
    * ----------------------------------------------------
@@ -429,6 +464,37 @@ export function StudyProvider({ children }) {
     setIsSyncing(true);
 
     try {
+      if (pending.length > 1) {
+        try {
+          const response = await authFetch(
+            "/study/topics/bulk",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                topics: pending.map((topic) => ({
+                  subject: topic.subject,
+                  unit: topic.unit,
+                  topic: topic.topic,
+                  completed: topic.completed,
+                  completedAt: topic.completedAt || null,
+                })),
+              }),
+            }
+          );
+
+          if (response.ok) {
+            await deleteManyInStore(
+              db,
+              STORES.pendingTopics,
+              pending.map((topic) => topic.key)
+            );
+            return;
+          }
+        } catch (error) {
+          console.error("Bulk topic sync failed, falling back:", error);
+        }
+      }
+
       for (const topic of pending) {
         try {
           const response = await authFetch(
@@ -542,9 +608,22 @@ export function StudyProvider({ children }) {
       return;
     }
 
-    await syncPendingSessions();
-    await syncPendingTopics();
-    await syncPendingSettings();
+    if (syncPromiseRef.current) {
+      return syncPromiseRef.current;
+    }
+
+    const promise = (async () => {
+      await syncPendingSessions();
+      await syncPendingTopics();
+      await syncPendingSettings();
+    })().finally(() => {
+      if (syncPromiseRef.current === promise) {
+        syncPromiseRef.current = null;
+      }
+    });
+
+    syncPromiseRef.current = promise;
+    return promise;
   }, [
     userId,
     isAuthenticated,
@@ -564,135 +643,92 @@ export function StudyProvider({ children }) {
       return;
     }
 
-    try {
-      /*
-       * First upload offline changes.
-       */
-      await syncAll();
+    if (refreshPromiseRef.current) {
+      return refreshPromiseRef.current;
+    }
 
-      const [
-        sessionsResponse,
-        topicsResponse,
-        settingsResponse,
-      ] = await Promise.all([
-        authFetch("/sessions"),
-        authFetch("/study/topics"),
-        authFetch("/study/pomodoro"),
-      ]);
+    const promise = (async () => {
+      try {
+        /*
+         * First upload offline changes.
+         */
+        await syncAll();
 
-      /*
-       * ---------------- SESSIONS ----------------
-       */
-
-      if (sessionsResponse.ok) {
-        const result =
-          await sessionsResponse.json();
-
-        const serverSessions =
-          result.sessions || result.data || [];
+        const [
+          sessionsResponse,
+          topicsResponse,
+          settingsResponse,
+        ] = await Promise.all([
+          authFetch("/sessions"),
+          authFetch("/study/topics"),
+          authFetch("/study/pomodoro"),
+        ]);
 
         const db = await getDB();
 
-        for (const session of serverSessions) {
-          await db.put(
-            STORES.sessions,
-            normalizeSession(
-              session,
+        /*
+         * ---------------- SESSIONS ----------------
+         */
+
+        if (sessionsResponse.ok) {
+          const result =
+            await sessionsResponse.json();
+
+          const serverSessions =
+            result.sessions || result.data || [];
+
+          const normalizedServerSessions = serverSessions.map((session) =>
+            normalizeSession(session, userId)
+          );
+
+          await putManyInStore(db, STORES.sessions, normalizedServerSessions);
+
+          const stillPending =
+            await db.getAllFromIndex(
+              STORES.pendingSessions,
+              "userId",
               userId
+            );
+
+          const serverClientIds = new Set(
+            serverSessions
+              .map((session) => session.clientId)
+              .filter(Boolean)
+          );
+
+          const unsyncedSessions = stillPending
+            .filter(
+              (session) =>
+                !serverClientIds.has(session.clientId)
+            )
+            .map((session) =>
+              normalizeSession(session, userId)
+            );
+
+          setSessions(
+            [
+              ...unsyncedSessions,
+              ...normalizedServerSessions,
+            ].sort(
+              (a, b) =>
+                new Date(b.createdAt).getTime() -
+                new Date(a.createdAt).getTime()
             )
           );
         }
 
         /*
-         * IMPORTANT:
-         *
-         * syncAll() above already tried to upload every
-         * pending session, but a specific upload can still
-         * fail (flaky connection, backend cold start, a
-         * request that timed out, etc.) and stay queued in
-         * STORES.pendingSessions.
-         *
-         * Previously this just replaced the visible list
-         * with `serverSessions`, which silently dropped any
-         * session still waiting to sync - the user would
-         * finish a study session, see it appear, and then
-         * have it disappear from History/Statistics again
-         * as soon as a refresh ran, even though it wasn't
-         * actually lost (it was still queued locally and
-         * would eventually sync). This merges those still-
-         * pending sessions back in so nothing disappears
-         * from view until it's genuinely been replaced by
-         * the server's copy.
+         * ---------------- TOPICS ----------------
          */
-        const stillPending =
-          await db.getAllFromIndex(
-            STORES.pendingSessions,
-            "userId",
-            userId
-          );
 
-        const serverClientIds = new Set(
-          serverSessions
-            .map((session) => session.clientId)
-            .filter(Boolean)
-        );
+        if (topicsResponse.ok) {
+          const result =
+            await topicsResponse.json();
 
-        const unsyncedSessions = stillPending
-          .filter(
-            (session) =>
-              !serverClientIds.has(session.clientId)
-          )
-          .map((session) =>
-            normalizeSession(session, userId)
-          );
+          const serverTopics =
+            result.topics || result.data || [];
 
-        setSessions(
-          [
-            ...unsyncedSessions,
-            ...serverSessions.map((session) =>
-              normalizeSession(session, userId)
-            ),
-          ].sort(
-            (a, b) =>
-              new Date(b.createdAt).getTime() -
-              new Date(a.createdAt).getTime()
-          )
-        );
-      }
-
-      /*
-       * ---------------- TOPICS ----------------
-       */
-
-      if (topicsResponse.ok) {
-        const result =
-          await topicsResponse.json();
-
-        const serverTopics =
-          result.topics || result.data || [];
-
-        const db = await getDB();
-
-        for (const topic of serverTopics) {
-          const key = topicKey(
-            userId,
-            topic.subject,
-            topic.unit,
-            topic.topic
-          );
-
-          await db.put(
-            STORES.completedTopics,
-            {
-              ...topic,
-              key,
-              userId,
-            }
-          );
-        }
-
-        setCompletedTopics(
-          serverTopics.map((topic) => ({
+          const normalizedTopics = serverTopics.map((topic) => ({
             ...topic,
             userId,
             key: topicKey(
@@ -701,52 +737,60 @@ export function StudyProvider({ children }) {
               topic.unit,
               topic.topic
             ),
-          }))
+          }));
+
+          await putManyInStore(db, STORES.completedTopics, normalizedTopics);
+          setCompletedTopics(normalizedTopics);
+        }
+
+        /*
+         * ---------------- POMODORO ----------------
+         */
+
+        if (settingsResponse.ok) {
+          const result =
+            await settingsResponse.json();
+
+          const serverSettings =
+            result.settings || result.data;
+
+          if (serverSettings) {
+            const settings = {
+              study: serverSettings.study,
+              shortBreak:
+                serverSettings.shortBreak,
+              longBreak:
+                serverSettings.longBreak,
+              sessionsBeforeLongBreak:
+                serverSettings.sessionsBeforeLongBreak,
+            };
+
+            setPomodoroSettings(settings);
+
+            await db.put(
+              STORES.settings,
+              {
+                key: settingsKey(userId),
+                userId,
+                ...settings,
+              }
+            );
+          }
+        }
+      } catch (error) {
+        console.error(
+          "Server refresh failed:",
+          error
         );
       }
-
-      /*
-       * ---------------- POMODORO ----------------
-       */
-
-      if (settingsResponse.ok) {
-        const result =
-          await settingsResponse.json();
-
-        const serverSettings =
-          result.settings || result.data;
-
-        if (serverSettings) {
-          const settings = {
-            study: serverSettings.study,
-            shortBreak:
-              serverSettings.shortBreak,
-            longBreak:
-              serverSettings.longBreak,
-            sessionsBeforeLongBreak:
-              serverSettings.sessionsBeforeLongBreak,
-          };
-
-          setPomodoroSettings(settings);
-
-          const db = await getDB();
-
-          await db.put(
-            STORES.settings,
-            {
-              key: settingsKey(userId),
-              userId,
-              ...settings,
-            }
-          );
-        }
+    })().finally(() => {
+      if (refreshPromiseRef.current === promise) {
+        refreshPromiseRef.current = null;
       }
-    } catch (error) {
-      console.error(
-        "Server refresh failed:",
-        error
-      );
-    }
+    });
+
+    refreshPromiseRef.current = promise;
+    return promise;
   }, [
     userId,
     isAuthenticated,
@@ -795,10 +839,6 @@ export function StudyProvider({ children }) {
   useEffect(() => {
     if (!userId || !isAuthenticated) {
       return;
-    }
-
-    if (navigator.onLine) {
-      syncAll();
     }
 
     const handleOnline = () => {
@@ -851,7 +891,7 @@ export function StudyProvider({ children }) {
         return null;
       }
 
-      const previousSession = [...sessions]
+      const previousSession = [...sessionsRef.current]
         .filter((item) => item?.userId === userId && item?.completedAt)
         .sort(
           (a, b) =>
@@ -920,7 +960,6 @@ export function StudyProvider({ children }) {
     },
     [
       userId,
-      sessions,
       saveSessionLocally,
       syncPendingSessions,
     ]
@@ -1058,12 +1097,11 @@ export function StudyProvider({ children }) {
         userId
       );
 
-    for (const session of userSessions) {
-      await db.delete(
-        STORES.sessions,
-        session.id
-      );
-    }
+    await deleteManyInStore(
+      db,
+      STORES.sessions,
+      userSessions.map((session) => session.id)
+    );
 
     const pending =
       await db.getAllFromIndex(
@@ -1072,12 +1110,11 @@ export function StudyProvider({ children }) {
         userId
       );
 
-    for (const session of pending) {
-      await db.delete(
-        STORES.pendingSessions,
-        session.clientId
-      );
-    }
+    await deleteManyInStore(
+      db,
+      STORES.pendingSessions,
+      pending.map((session) => session.clientId)
+    );
 
     setSessions([]);
   }, [
@@ -1141,20 +1178,38 @@ export function StudyProvider({ children }) {
    * ----------------------------------------------------
    */
 
+  const saveTopicsBatchLocally = useCallback(
+    async (topics, completed) => {
+      if (!userId || !topics.length) return;
+      const now = new Date().toISOString();
+      const records = topics.map((item) => ({
+        key: topicKey(userId, item.subject || item.subjectName || "", item.unit, item.topic),
+        userId,
+        subject: item.subject,
+        unit: item.unit,
+        topic: item.topic,
+        completed: Boolean(completed),
+        completedAt: completed ? now : null,
+        updatedAt: now,
+      }));
+      const db = await getDB();
+      await Promise.all([
+        putManyInStore(db, STORES.completedTopics, records),
+        putManyInStore(db, STORES.pendingTopics, records),
+      ]);
+      return records;
+    },
+    [userId]
+  );
+
   const markAllSubject = useCallback(
     async (subject, topics) => {
       if (!userId) return;
 
-      for (const item of topics) {
-        await saveTopicLocally({
-          subject,
-          unit: item.unit,
-          topic: item.topic,
-          completed: true,
-          completedAt:
-            new Date().toISOString(),
-        });
-      }
+      await saveTopicsBatchLocally(
+        topics.map((item) => ({ ...item, subject })),
+        true
+      );
 
       await loadLocalData();
 
@@ -1164,7 +1219,7 @@ export function StudyProvider({ children }) {
     },
     [
       userId,
-      saveTopicLocally,
+      saveTopicsBatchLocally,
       loadLocalData,
       syncPendingTopics,
     ]
@@ -1180,15 +1235,10 @@ export function StudyProvider({ children }) {
     async (subject, topics) => {
       if (!userId) return;
 
-      for (const item of topics) {
-        await saveTopicLocally({
-          subject,
-          unit: item.unit,
-          topic: item.topic,
-          completed: false,
-          completedAt: null,
-        });
-      }
+      await saveTopicsBatchLocally(
+        topics.map((item) => ({ ...item, subject })),
+        false
+      );
 
       await loadLocalData();
 
@@ -1198,7 +1248,7 @@ export function StudyProvider({ children }) {
     },
     [
       userId,
-      saveTopicLocally,
+      saveTopicsBatchLocally,
       loadLocalData,
       syncPendingTopics,
     ]
@@ -1215,22 +1265,24 @@ export function StudyProvider({ children }) {
       async (settings) => {
         if (!userId) return;
 
+        const currentSettings = pomodoroSettingsRef.current;
+
         const cleanSettings = {
           study: Number(
             settings.study ??
-              pomodoroSettings.study
+              currentSettings.study
           ),
           shortBreak: Number(
             settings.shortBreak ??
-              pomodoroSettings.shortBreak
+              currentSettings.shortBreak
           ),
           longBreak: Number(
             settings.longBreak ??
-              pomodoroSettings.longBreak
+              currentSettings.longBreak
           ),
           sessionsBeforeLongBreak: Number(
             settings.sessionsBeforeLongBreak ??
-              pomodoroSettings.sessionsBeforeLongBreak
+              currentSettings.sessionsBeforeLongBreak
           ),
         };
 
@@ -1242,23 +1294,24 @@ export function StudyProvider({ children }) {
 
         const key = settingsKey(userId);
 
-        await db.put(
-          STORES.settings,
-          {
-            key,
-            userId,
-            ...cleanSettings,
-          }
-        );
-
-        await db.put(
-          STORES.pendingSettings,
-          {
-            key,
-            userId,
-            ...cleanSettings,
-          }
-        );
+        await Promise.all([
+          db.put(
+            STORES.settings,
+            {
+              key,
+              userId,
+              ...cleanSettings,
+            }
+          ),
+          db.put(
+            STORES.pendingSettings,
+            {
+              key,
+              userId,
+              ...cleanSettings,
+            }
+          ),
+        ]);
 
         if (navigator.onLine) {
           syncPendingSettings();
@@ -1266,7 +1319,6 @@ export function StudyProvider({ children }) {
       },
       [
         userId,
-        pomodoroSettings,
         syncPendingSettings,
       ]
     );

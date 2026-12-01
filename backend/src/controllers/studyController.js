@@ -138,62 +138,42 @@ async function saveCompletedTopicsBulk(req, res) {
       });
     }
 
-    const results = [];
+    const validItems = topics.filter(
+      (item) => item && item.subject && item.unit && item.topic
+    );
 
-    for (const item of topics) {
-      if (
-        !item.subject ||
-        !item.unit ||
-        !item.topic
-      ) {
-        continue;
-      }
+    const now = new Date();
 
-      const saved =
-        await prisma.completedTopic.upsert({
-          where: {
-            userId_subject_unit_topic: {
-              userId,
+    const results = validItems.length
+      ? await prisma.$transaction(
+          validItems.map((item) =>
+            prisma.completedTopic.upsert({
+              where: {
+                userId_subject_unit_topic: {
+                  userId,
+                  subject: String(item.subject),
+                  unit: String(item.unit),
+                  topic: String(item.topic),
+                },
+              },
 
-              subject: String(item.subject),
+              update: {
+                completed: Boolean(item.completed),
+                completedAt: item.completed ? now : null,
+              },
 
-              unit: String(item.unit),
-
-              topic: String(item.topic),
-            },
-          },
-
-          update: {
-            completed: Boolean(
-              item.completed
-            ),
-
-            completedAt: item.completed
-              ? new Date()
-              : null,
-          },
-
-          create: {
-            userId,
-
-            subject: String(item.subject),
-
-            unit: String(item.unit),
-
-            topic: String(item.topic),
-
-            completed: Boolean(
-              item.completed
-            ),
-
-            completedAt: item.completed
-              ? new Date()
-              : null,
-          },
-        });
-
-      results.push(saved);
-    }
+              create: {
+                userId,
+                subject: String(item.subject),
+                unit: String(item.unit),
+                topic: String(item.topic),
+                completed: Boolean(item.completed),
+                completedAt: item.completed ? now : null,
+              },
+            })
+          )
+        )
+      : [];
 
     return res.json({
       success: true,

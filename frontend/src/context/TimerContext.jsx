@@ -17,6 +17,8 @@ import {
 } from "../utils/timerNotification";
 
 const TimerContext = createContext(null);
+const TimerControlContext = createContext(null);
+const TimerTickContext = createContext(null);
 
 const TIMER_STORAGE_KEY = "gate-timer-state";
 const TIMER_OWNER_KEY = "gate-timer-owner-id";
@@ -474,10 +476,10 @@ export function TimerProvider({ children }) {
               (pomodoroEndAtRef.current - Date.now()) / 1000
             )
           )
-        : pomodoroSeconds;
+        : pomodoroSecondsRef.current;
 
     return Math.max(0, totalStudySeconds - remaining);
-  }, [pomodoroSettings.study, pomodoroSeconds]);
+  }, [pomodoroSettings.study]);
 
   const startActiveSimpleStudy = useCallback(async () => {
     const result = await activeStudyRequest(
@@ -1100,13 +1102,13 @@ export function TimerProvider({ children }) {
       setSimpleSeconds(0);
       setSimpleRunning(true);
     } else {
-      pomodoroEndAtRef.current = Date.now() + pomodoroSeconds * 1000;
+      pomodoroEndAtRef.current = Date.now() + pomodoroSecondsRef.current * 1000;
       pomodoroSessionStartedAtRef.current = Date.now();
       setTimerMode("pomodoro");
       setPomodoroRunning(true);
     }
     return result;
-  }, [activeStudyRequest, pomodoroSeconds, refreshFromServer, timerConflict]);
+  }, [activeStudyRequest, refreshFromServer, timerConflict]);
 
   const dismissTimerConflict = useCallback(() => setTimerConflict(null), []);
 
@@ -1580,7 +1582,7 @@ export function TimerProvider({ children }) {
 
   const isRunning = simpleRunning || pomodoroRunning;
 
-  const value = useMemo(
+  const controlValue = useMemo(
     () => ({
       timerMode,
       changeTimerMode,
@@ -1588,14 +1590,12 @@ export function TimerProvider({ children }) {
       selectedTopic,
       handleSubjectChange,
       setSelectedTopic,
-      simpleSeconds,
       simpleRunning,
       startSimpleTimer,
       pauseSimpleTimer,
       stopSimpleTimer,
       resetSimpleTimer,
       pomodoroMode,
-      pomodoroSeconds,
       pomodoroRunning,
       completedPomodoros,
       startPomodoro,
@@ -1607,12 +1607,10 @@ export function TimerProvider({ children }) {
       timerConflict,
       takeOverTimer,
       dismissTimerConflict,
-      displaySeconds,
     }),
     [
       changeTimerMode,
       completedPomodoros,
-      displaySeconds,
       dismissTimerConflict,
       handleSubjectChange,
       isRunning,
@@ -1620,7 +1618,6 @@ export function TimerProvider({ children }) {
       pauseSimpleTimer,
       pomodoroMode,
       pomodoroRunning,
-      pomodoroSeconds,
       resetPomodoro,
       resetSimpleTimer,
       restoring,
@@ -1629,7 +1626,6 @@ export function TimerProvider({ children }) {
       selectedSubject,
       selectedTopic,
       simpleRunning,
-      simpleSeconds,
       skipPomodoro,
       startPomodoro,
       startSimpleTimer,
@@ -1638,11 +1634,52 @@ export function TimerProvider({ children }) {
     ]
   );
 
-  return (
-    <TimerContext.Provider value={value}>
-      {children}
-    </TimerContext.Provider>
+  const tickValue = useMemo(
+    () => ({
+      simpleSeconds,
+      pomodoroSeconds,
+      displaySeconds,
+    }),
+    [displaySeconds, pomodoroSeconds, simpleSeconds]
   );
+
+  const value = useMemo(
+    () => ({
+      ...controlValue,
+      ...tickValue,
+    }),
+    [controlValue, tickValue]
+  );
+
+  return (
+    <TimerControlContext.Provider value={controlValue}>
+      <TimerTickContext.Provider value={tickValue}>
+        <TimerContext.Provider value={value}>
+          {children}
+        </TimerContext.Provider>
+      </TimerTickContext.Provider>
+    </TimerControlContext.Provider>
+  );
+}
+
+export function useTimerControls() {
+  const context = useContext(TimerControlContext);
+
+  if (!context) {
+    throw new Error("useTimerControls must be used inside TimerProvider");
+  }
+
+  return context;
+}
+
+export function useTimerTick() {
+  const context = useContext(TimerTickContext);
+
+  if (!context) {
+    throw new Error("useTimerTick must be used inside TimerProvider");
+  }
+
+  return context;
 }
 
 export function useTimer() {

@@ -896,12 +896,17 @@ async function getLeaderboard(req, res) {
 
     /*
     --------------------------------------------------
-    GET ALL USERS
+    FETCH USERS, AGGREGATED SESSIONS & ACTIVE STUDIES IN PARALLEL
     --------------------------------------------------
     */
 
-    const users =
-      await prisma.user.findMany({
+    const heartbeatCutoff =
+      selectedDate === "today"
+        ? new Date(now.getTime() - 45 * 1000)
+        : null;
+
+    const [users, sessionSums, activeStudies] = await Promise.all([
+      prisma.user.findMany({
         where: {
           role: "USER",
         },
@@ -910,20 +915,13 @@ async function getLeaderboard(req, res) {
           name: true,
           lastSeenAt: true,
         },
-
         orderBy: {
           name: "asc",
         },
-      });
+      }),
 
-    /*
-    --------------------------------------------------
-    GET COMPLETED STUDY SESSIONS
-    --------------------------------------------------
-    */
-
-    const sessions =
-      await prisma.studySession.findMany({
+      prisma.studySession.groupBy({
+        by: ["userId"],
         where: {
           OR: [
             {
@@ -932,17 +930,8 @@ async function getLeaderboard(req, res) {
                 lt: endDate,
               },
             },
-
-            /*
-            ------------------------------------------
-            Fallback for older records that don't
-            have completedAt.
-            ------------------------------------------
-            */
-
             {
               completedAt: null,
-
               createdAt: {
                 gte: startDate,
                 lt: endDate,
@@ -950,12 +939,30 @@ async function getLeaderboard(req, res) {
             },
           ],
         },
-
-        select: {
-          userId: true,
+        _sum: {
           duration: true,
         },
-      });
+      }),
+
+      selectedDate === "today"
+        ? prisma.activeStudySession.findMany({
+            where: {
+              isRunning: true,
+              lastHeartbeatAt: {
+                gte: heartbeatCutoff,
+              },
+              startedAt: {
+                lt: endDate,
+              },
+            },
+            select: {
+              userId: true,
+              accumulatedSeconds: true,
+              startedAt: true,
+            },
+          })
+        : Promise.resolve([]),
+    ]);
 
     /*
     --------------------------------------------------
@@ -963,25 +970,13 @@ async function getLeaderboard(req, res) {
     --------------------------------------------------
     */
 
-    const studyTimeByUser =
-      new Map();
-
+    const studyTimeByUser = new Map();
     const studyingUserIds = new Set();
 
-    for (
-      const session of sessions
-    ) {
-      const previousTime =
-        studyTimeByUser.get(
-          session.userId
-        ) || 0;
-
+    for (const row of sessionSums) {
       studyTimeByUser.set(
-        session.userId,
-        previousTime +
-          Number(
-            session.duration || 0
-          )
+        row.userId,
+        Number(row._sum?.duration || 0)
       );
     }
 
@@ -989,45 +984,9 @@ async function getLeaderboard(req, res) {
     --------------------------------------------------
     ACTIVE STUDY
     --------------------------------------------------
-
-    Only TODAY can contain active study.
-
-    A heartbeat is considered fresh for 45 seconds.
-
-    This prevents an abandoned browser tab from
-    remaining on the leaderboard forever.
-    --------------------------------------------------
     */
 
-    if (
-      selectedDate === "today"
-    ) {
-      const heartbeatCutoff =
-        new Date(
-          now.getTime() -
-            45 * 1000
-        );
-
-      const activeStudies =
-        await prisma.activeStudySession.findMany({
-          where: {
-            isRunning: true,
-
-            lastHeartbeatAt: {
-              gte: heartbeatCutoff,
-            },
-
-            startedAt: {
-              lt: endDate,
-            },
-          },
-
-          select: {
-            userId: true,
-            accumulatedSeconds: true,
-            startedAt: true,
-          },
-        });
+    if (selectedDate === "today") {
 
       /*
       ----------------------------------------------

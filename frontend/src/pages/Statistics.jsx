@@ -52,24 +52,28 @@ function getDateKey(date) {
   return `${year}-${month}-${day}`;
 }
 
+const DATE_LABEL_FORMATTER = new Intl.DateTimeFormat("en-IN", {
+  day: "2-digit",
+  month: "short",
+});
+
+const FULL_DATE_FORMATTER = new Intl.DateTimeFormat("en-IN", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+
 function formatDateLabel(dateString) {
   const date = new Date(`${dateString}T12:00:00`);
 
-  return date.toLocaleDateString("en-IN", {
-    day: "2-digit",
-    month: "short",
-  });
+  return DATE_LABEL_FORMATTER.format(date);
 }
 
 function formatFullDate(dateString) {
   const date = new Date(`${dateString}T12:00:00`);
 
-  return date.toLocaleDateString("en-IN", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
+  return FULL_DATE_FORMATTER.format(date);
 }
 
 // --------------------------------------------------
@@ -563,12 +567,12 @@ export default function Statistics() {
 
   return (
     <div
-      className={`min-h-screen overflow-x-hidden px-3 py-4 transition-colors duration-200 sm:p-6 lg:p-8 ${pageBg}`}
+      className={`min-h-full overflow-x-hidden px-0.5 py-1 transition-colors duration-200 sm:p-4 lg:p-6 ${pageBg}`}
     >
       <div className="mx-auto max-w-7xl">
 
         {/* HEADER */}
-        <div className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
+        <div className="mb-5 flex flex-col gap-3.5 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <div className="flex items-center gap-2 text-indigo-500">
               <span className="rounded-lg bg-indigo-500/10 p-1.5">
@@ -698,7 +702,7 @@ export default function Statistics() {
 
           {/* CURRENT STREAK */}
           <div
-            className={`group rounded-2xl border p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md sm:p-5 ${cardBg} ${cardBorder}`}
+            className={`group col-span-2 rounded-2xl border p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md sm:p-5 md:col-span-1 ${cardBg} ${cardBorder}`}
           >
             <div className="flex items-center justify-between">
               <div>

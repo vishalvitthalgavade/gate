@@ -14,16 +14,27 @@ import {
   User,
 } from "lucide-react";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { useTheme } from "../context/ThemeContext";
 import { useAuth } from "../context/AuthContext";
-import { useTimer } from "../context/TimerContext";
+import { useTimerControls, useTimerTick } from "../context/TimerContext";
+import { prefetchRoute } from "../utils/routePrefetch";
 import {
   GATE_EXAM_DATE_CHANGE_EVENT,
   getGateDaysLeft,
   getGateExamYear,
 } from "../data/exam";
 import { NavLink, useNavigate } from "react-router-dom";
+
+const MENU_ITEMS = [
+  { name: "Dashboard", path: "/", icon: LayoutDashboard },
+  { name: "Timer", path: "/timer", icon: Timer },
+  { name: "Heatmap", path: "/heatmap", icon: Flame },
+  { name: "Syllabus", path: "/syllabus", icon: BookOpen },
+  { name: "History", path: "/history", icon: History },
+  { name: "Statistics", path: "/statistics", icon: BarChart3 },
+  { name: "Leaderboard", path: "/leaderboard", icon: Trophy },
+];
 
 function formatSidebarTime(totalSeconds) {
   const hours = Math.floor(totalSeconds / 3600);
@@ -45,21 +56,89 @@ function formatSidebarTime(totalSeconds) {
   ).padStart(2, "0")}`;
 }
 
-function Sidebar({ isOpen, setIsOpen }) {
-  const { user, logout } = useAuth();
-  const { theme, toggleTheme } = useTheme();
+const SidebarLiveTimer = memo(function SidebarLiveTimer({ theme, onOpen }) {
   const {
     isRunning,
     timerMode,
-    simpleSeconds,
-    pomodoroSeconds,
     pauseSimpleTimer,
     pausePomodoro,
     startSimpleTimer,
     startPomodoro,
     simpleRunning,
     pomodoroRunning,
-  } = useTimer();
+  } = useTimerControls();
+  const { simpleSeconds, pomodoroSeconds } = useTimerTick();
+
+  if (!isRunning) {
+    return null;
+  }
+
+  return (
+    <div className="px-4 pt-3">
+      <div
+        className={`gate-timer-card-live rounded-xl border px-3 py-3 ${
+          theme === "dark"
+            ? "border-purple-500/20 bg-purple-500/10"
+            : "border-purple-200 bg-purple-50"
+        }`}
+      >
+        <p
+          className={`flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider ${
+            theme === "dark"
+              ? "text-purple-300"
+              : "text-purple-700"
+          }`}
+        >
+          <span className="gate-live-dot" aria-hidden="true" />
+          {timerMode === "pomodoro" ? "Pomodoro" : "Study timer"}
+        </p>
+        <p
+          className={`mt-1 font-mono text-xl font-bold tabular-nums gate-timer-digits gate-timer-live ${
+            theme === "dark" ? "text-white" : "text-gray-900"
+          }`}
+        >
+          {formatSidebarTime(
+            timerMode === "pomodoro" ? pomodoroSeconds : simpleSeconds
+          )}
+        </p>
+        <div className="mt-2 flex gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (simpleRunning) {
+                pauseSimpleTimer();
+              } else if (pomodoroRunning) {
+                pausePomodoro();
+              } else if (timerMode === "pomodoro") {
+                startPomodoro();
+              } else {
+                startSimpleTimer();
+              }
+            }}
+            className="rounded-lg bg-purple-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-purple-500 active:scale-[0.97]"
+          >
+            {simpleRunning || pomodoroRunning ? "Pause" : "Start"}
+          </button>
+          <NavLink
+            to="/timer"
+            onClick={onOpen}
+            className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition active:scale-[0.97] ${
+              theme === "dark"
+                ? "bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
+                : "bg-white text-gray-700 hover:bg-slate-100"
+            }`}
+          >
+            Open
+          </NavLink>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+function Sidebar({ isOpen, setIsOpen }) {
+  const { user, logout } = useAuth();
+  const { theme, toggleTheme } = useTheme();
 
   const navigate = useNavigate();
 
@@ -86,44 +165,6 @@ function Sidebar({ isOpen, setIsOpen }) {
       window.removeEventListener("storage", updateDaysLeft);
     };
   }, []);
-
-  const menuItems = [
-    {
-      name: "Dashboard",
-      path: "/",
-      icon: LayoutDashboard,
-    },
-    {
-      name: "Timer",
-      path: "/timer",
-      icon: Timer,
-    },
-    {
-      name: "Heatmap",
-      path: "/heatmap",
-      icon: Flame,
-    },
-    {
-      name: "Syllabus",
-      path: "/syllabus",
-      icon: BookOpen,
-    },
-    {
-      name: "History",
-      path: "/history",
-      icon: History,
-    },
-    {
-      name: "Statistics",
-      path: "/statistics",
-      icon: BarChart3,
-    },
-    {
-      name: "Leaderboard",
-      path: "/leaderboard",
-      icon: Trophy,
-    },
-  ];
 
   async function handleLogout() {
     await logout();
@@ -296,80 +337,11 @@ function Sidebar({ isOpen, setIsOpen }) {
           </div>
         </div>
 
-        {isRunning && (
-          <div className="px-4 pt-3">
-            <div
-              className={`gate-timer-card-live rounded-xl border px-3 py-3 ${
-                theme === "dark"
-                  ? "border-purple-500/20 bg-purple-500/10"
-                  : "border-purple-200 bg-purple-50"
-              }`}
-            >
-              <p
-                className={`flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider ${
-                  theme === "dark"
-                    ? "text-purple-300"
-                    : "text-purple-700"
-                }`}
-              >
-                <span className="gate-live-dot" aria-hidden="true" />
-                {timerMode === "pomodoro" ? "Pomodoro" : "Study timer"}
-              </p>
-              <p
-                className={`mt-1 font-mono text-xl font-bold tabular-nums gate-timer-digits gate-timer-live ${
-                  theme === "dark" ? "text-white" : "text-gray-900"
-                }`}
-              >
-                <span
-                  key={
-                    timerMode === "pomodoro" ? pomodoroSeconds : simpleSeconds
-                  }
-                  className="gate-timer-tick"
-                >
-                  {formatSidebarTime(
-                    timerMode === "pomodoro"
-                      ? pomodoroSeconds
-                      : simpleSeconds
-                  )}
-                </span>
-              </p>
-              <div className="mt-2 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (simpleRunning) {
-                      pauseSimpleTimer();
-                    } else if (pomodoroRunning) {
-                      pausePomodoro();
-                    } else if (timerMode === "pomodoro") {
-                      startPomodoro();
-                    } else {
-                      startSimpleTimer();
-                    }
-                  }}
-                  className="rounded-lg bg-purple-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-purple-500 active:scale-[0.97]"
-                >
-                  {simpleRunning || pomodoroRunning ? "Pause" : "Start"}
-                </button>
-                <NavLink
-                  to="/timer"
-                  onClick={() => setIsOpen(false)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition active:scale-[0.97] ${
-                    theme === "dark"
-                      ? "bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
-                      : "bg-white text-gray-700 hover:bg-slate-100"
-                  }`}
-                >
-                  Open
-                </NavLink>
-              </div>
-            </div>
-          </div>
-        )}
+        <SidebarLiveTimer theme={theme} onOpen={() => setIsOpen(false)} />
 
         {/* Navigation */}
         <nav className="flex-1 space-y-2 overflow-y-auto p-4">
-          {menuItems.map((item) => {
+          {MENU_ITEMS.map((item) => {
             const Icon = item.icon;
 
             return (
@@ -378,6 +350,8 @@ function Sidebar({ isOpen, setIsOpen }) {
                 to={item.path}
                 end={item.path === "/"}
                 onClick={() => setIsOpen(false)}
+                onMouseEnter={() => prefetchRoute(item.path)}
+                onFocus={() => prefetchRoute(item.path)}
                 className={({ isActive }) =>
                   `flex items-center gap-3 rounded-lg px-4 py-3 text-sm font-medium transition ${
                     isActive
@@ -585,4 +559,4 @@ function Sidebar({ isOpen, setIsOpen }) {
   );
 }
 
-export default Sidebar;
+export default memo(Sidebar);

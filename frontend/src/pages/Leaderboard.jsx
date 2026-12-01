@@ -166,11 +166,22 @@ function Leaderboard() {
     }
 
     const interval = setInterval(() => {
-      loadLeaderboard();
+      if (!document.hidden) {
+        loadLeaderboard();
+      }
     }, 5000);
+
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        loadLeaderboard();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [
     selectedDate,
@@ -589,8 +600,10 @@ function Leaderboard() {
                       />
 
                       {user.isStudying
-                        ? "Studying"
-                        : "Online"}
+                        ? "Studying now"
+                        : user.isOnline
+                        ? "Online"
+                        : "Offline"}
                     </div>
 
                   </div>

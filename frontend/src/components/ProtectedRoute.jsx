@@ -41,11 +41,11 @@ export default function ProtectedRoute() {
    */
   if (isLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-black">
+      <div className="flex min-h-screen items-center justify-center bg-[#f6f7fb] dark:bg-[#080c15]">
         <div className="text-center">
-          <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-2 border-zinc-700 border-t-purple-500" />
+          <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-2 border-purple-200 border-t-purple-600 dark:border-zinc-700 dark:border-t-purple-500" />
 
-          <p className="text-sm text-zinc-400">
+          <p className="text-sm text-gray-500 dark:text-zinc-400">
             Loading your study tracker...
           </p>
         </div>

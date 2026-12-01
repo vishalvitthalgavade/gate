@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays,
   Clock3,
@@ -7,6 +7,25 @@ import {
 
 import { useStudy } from "../context/useStudy";
 import { useTheme } from "../context/ThemeContext";
+
+const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat("en-IN", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
+const LONG_DATE_FORMATTER = new Intl.DateTimeFormat("en-IN", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+
+const TIME_FORMATTER = new Intl.DateTimeFormat("en-IN", {
+  hour: "2-digit",
+  minute: "2-digit",
+});
 
 const MONTH_NAMES = [
   "Jan",
@@ -94,10 +113,7 @@ function formatTime(dateValue) {
     return "--";
   }
 
-  return date.toLocaleTimeString("en-IN", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return TIME_FORMATTER.format(date);
 }
 
 function getSessionDate(session) {
@@ -144,36 +160,6 @@ function getIntensityClass(seconds, theme) {
   return "bg-green-700 border-green-700";
 }
 
-
-/* =========================================================
-   CHECK TODAY
-========================================================= */
-
-function isToday(year, month, day) {
-  const today = new Date();
-
-  return (
-    today.getFullYear() === year &&
-    today.getMonth() === month &&
-    today.getDate() === day
-  );
-}
-
-
-/* =========================================================
-   CREATE MONTH GRID
-
-   rows = 7 days
-   columns = weeks
-
-   row 0 = Sunday
-   row 1 = Monday
-   row 2 = Tuesday
-   row 3 = Wednesday
-   row 4 = Thursday
-   row 5 = Friday
-   row 6 = Saturday
-========================================================= */
 
 function createMonthGrid(
   year,
@@ -224,14 +210,20 @@ function createMonthGrid(
       day
     );
 
+    const data = dailyData[key] || {
+      seconds: 0,
+      sessions: [],
+    };
+    const count = data.sessions.length;
+    const title = `${SHORT_DATE_FORMATTER.format(date)} — ${formatDuration(
+      data.seconds
+    )} · ${count} ${count === 1 ? "session" : "sessions"}`;
+
     rows[weekday][weekIndex] = {
       day,
       key,
-      data:
-        dailyData[key] || {
-          seconds: 0,
-          sessions: [],
-        },
+      data,
+      title,
     };
   }
 
@@ -251,16 +243,28 @@ export default function Heatmap() {
 
   const { theme } = useTheme();
 
-  const currentDate = new Date();
+  const now = new Date();
+  const todayKey = getDateKey(now);
 
   const [year, setYear] = useState(
-    currentDate.getFullYear()
+    now.getFullYear()
   );
 
   const [selectedDate, setSelectedDate] =
-    useState(
-      getDateKey(currentDate)
-    );
+    useState(todayKey);
+
+  const [activeMonth, setActiveMonth] = useState(now.getMonth());
+  const scrollContainerRef = useRef(null);
+  const monthRefs = useRef([]);
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    const target = monthRefs.current[activeMonth];
+    if (!container || !target) return;
+    if (window.innerWidth < 1024) {
+      target.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    }
+  }, [activeMonth, year]);
 
 
   /* =======================================================
@@ -375,6 +379,12 @@ export default function Heatmap() {
     );
   }, [dailyData, year]);
 
+
+  const monthGrids = useMemo(() => {
+    return MONTH_NAMES.map((_, monthIndex) =>
+      createMonthGrid(year, monthIndex, dailyData)
+    );
+  }, [year, dailyData]);
 
   /* =======================================================
      SELECTED DAY
@@ -550,17 +560,45 @@ export default function Heatmap() {
 
         {/* HEATMAP HEADER */}
 
-        <div className="mb-5 flex items-center gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 sm:mb-5">
+          <div className="flex items-center gap-2">
+            <CalendarDays
+              size={18}
+              className="text-green-500 dark:text-green-400"
+            />
+            <h2 className="font-semibold text-gray-900 dark:text-white">
+              {year} Study Activity
+            </h2>
+          </div>
 
-          <CalendarDays
-            size={18}
-            className="text-green-500 dark:text-green-400"
-          />
+          <span className="text-[11px] text-gray-400 dark:text-zinc-500 lg:hidden">
+            Tap a month or swipe grid
+          </span>
+        </div>
 
-          <h2 className="font-semibold text-gray-900 dark:text-white">
-            {year} Study Activity
-          </h2>
-
+        {/* MOBILE / TABLET MONTH QUICK-JUMP */}
+        <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1 lg:hidden">
+          {MONTH_NAMES.map((monthName, monthIndex) => {
+            const isSelected = activeMonth === monthIndex;
+            const hasActivity = monthStats[monthIndex].studyDays > 0;
+            return (
+              <button
+                key={monthName}
+                type="button"
+                onClick={() => setActiveMonth(monthIndex)}
+                className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  isSelected
+                    ? "border-green-500/40 bg-green-500/15 text-green-600 dark:text-green-300"
+                    : "border-gray-200 bg-gray-50 text-gray-600 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400"
+                }`}
+              >
+                <span>{monthName}</span>
+                {hasActivity && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
+                )}
+              </button>
+            );
+          })}
         </div>
 
 
@@ -568,7 +606,7 @@ export default function Heatmap() {
             RESPONSIVE HORIZONTAL SCROLL
         ================================================= */}
 
-        <div className="overflow-x-auto pb-3">
+        <div ref={scrollContainerRef} className="overflow-x-auto pb-3">
 
           <div className="min-w-[1120px]">
 
@@ -582,12 +620,7 @@ export default function Heatmap() {
               {MONTH_NAMES.map(
                 (monthName, monthIndex) => {
 
-                  const monthGrid =
-                    createMonthGrid(
-                      year,
-                      monthIndex,
-                      dailyData
-                    );
+                  const monthGrid = monthGrids[monthIndex];
 
                   const weekCount =
                     monthGrid[0].length;
@@ -595,6 +628,9 @@ export default function Heatmap() {
                   return (
                     <div
                       key={monthName}
+                      ref={(el) => {
+                        monthRefs.current[monthIndex] = el;
+                      }}
                       className="mr-5 shrink-0 last:mr-0"
                     >
 
@@ -681,11 +717,7 @@ export default function Heatmap() {
                                     cell.key;
 
                                   const today =
-                                    isToday(
-                                      year,
-                                      monthIndex,
-                                      cell.day
-                                    );
+                                    cell.key === todayKey;
 
 
                                   return (
@@ -698,34 +730,8 @@ export default function Heatmap() {
                                           cell.key
                                         )
                                       }
-                                      title={`${new Date(
-                                        `${cell.key}T00:00:00`
-                                      ).toLocaleDateString(
-                                        "en-IN",
-                                        {
-                                          weekday:
-                                            "short",
-                                          day: "numeric",
-                                          month:
-                                            "short",
-                                          year:
-                                            "numeric",
-                                        }
-                                      )} — ${formatDuration(
-                                        seconds
-                                      )} · ${
-                                        cell.data
-                                          .sessions
-                                          .length
-                                      } ${
-                                        cell.data
-                                          .sessions
-                                          .length ===
-                                        1
-                                          ? "session"
-                                          : "sessions"
-                                      }`}
-                                      className={`relative h-[12px] w-[12px] rounded-[2px] border transition-all duration-100 hover:z-10 hover:scale-150 ${getIntensityClass(
+                                      title={cell.title}
+                                      className={`relative h-[12px] w-[12px] rounded-[2px] border transition-transform duration-100 hover:z-10 hover:scale-150 ${getIntensityClass(
                                         seconds,
                                         theme
                                       )} ${
@@ -820,19 +826,9 @@ export default function Heatmap() {
             <div>
 
               <h2 className="font-semibold text-gray-900 dark:text-white">
-
-                {new Date(
-                  `${selectedDate}T00:00:00`
-                ).toLocaleDateString(
-                  "en-IN",
-                  {
-                    weekday: "long",
-                    day: "numeric",
-                    month: "long",
-                    year: "numeric",
-                  }
+                {LONG_DATE_FORMATTER.format(
+                  new Date(`${selectedDate}T00:00:00`)
                 )}
-
               </h2>
 
 
