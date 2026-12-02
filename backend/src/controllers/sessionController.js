@@ -383,11 +383,13 @@ async function startActiveStudy(req, res) {
           });
         }
       } else {
-        if (existing.isRunning && existing.ownerId !== ownerId) {
+        if (existing.ownerId !== ownerId && (existing.isRunning || elapsedSeconds > 0)) {
           return res.status(409).json({
             success: false,
             code: "TIMER_ALREADY_RUNNING",
-            message: "Your timer is already active in another tab or browser.",
+            message: existing.isRunning
+              ? "Your timer is already active in another tab or device."
+              : "You have a paused timer in another tab or device.",
             activeStudy: { ...existing, elapsedSeconds },
           });
         }
@@ -459,7 +461,17 @@ async function startActiveStudy(req, res) {
   } catch (error) {
     console.error("START ACTIVE STUDY ERROR:", error);
     if (error?.code === "P2002") {
-      return res.status(409).json({ success: false, code: "TIMER_ALREADY_RUNNING", message: "Your timer is already active in another tab or browser." });
+      const conflicted = req.user?.userId
+        ? await prisma.activeStudySession.findUnique({ where: { userId: req.user.userId } }).catch(() => null)
+        : null;
+      return res.status(409).json({
+        success: false,
+        code: "TIMER_ALREADY_RUNNING",
+        message: "Your timer is already active in another tab or device.",
+        ...(conflicted
+          ? { activeStudy: { ...conflicted, elapsedSeconds: getActiveElapsedSeconds(conflicted) } }
+          : {}),
+      });
     }
     return res.status(500).json({ success: false, message: "Failed to start active study." });
   }
@@ -584,7 +596,8 @@ async function heartbeatActiveStudy(req, res) {
       return res.status(409).json({
         success: false,
         code: "TIMER_OWNERSHIP_LOST",
-        message: "This timer is controlled by another tab or browser.",
+        message: "This timer is controlled by another tab or device.",
+        activeStudy: { ...existing, elapsedSeconds: getActiveElapsedSeconds(existing) },
       });
     }
 
@@ -653,7 +666,14 @@ async function pauseActiveStudy(req, res) {
 
     const existing = await prisma.activeStudySession.findUnique({ where: { userId } });
     if (!existing) return res.status(404).json({ success: false, message: "No active study session found." });
-    if (existing.ownerId !== ownerId) return res.status(409).json({ success: false, code: "TIMER_OWNERSHIP_LOST", message: "This timer is controlled by another tab or browser." });
+    if (existing.ownerId !== ownerId) {
+      return res.status(409).json({
+        success: false,
+        code: "TIMER_OWNERSHIP_LOST",
+        message: "This timer is controlled by another tab or device.",
+        activeStudy: { ...existing, elapsedSeconds: getActiveElapsedSeconds(existing) },
+      });
+    }
 
     const activeStudy = await prisma.activeStudySession.update({
       where: { userId },
@@ -686,7 +706,14 @@ async function resumeActiveStudy(req, res) {
 
     const existing = await prisma.activeStudySession.findUnique({ where: { userId } });
     if (!existing) return res.status(404).json({ success: false, message: "No saved active study session found." });
-    if (existing.ownerId !== ownerId) return res.status(409).json({ success: false, code: "TIMER_ALREADY_RUNNING", message: "Your timer is controlled by another tab or browser.", activeStudy: existing });
+    if (existing.ownerId !== ownerId) {
+      return res.status(409).json({
+        success: false,
+        code: "TIMER_ALREADY_RUNNING",
+        message: "Your timer is controlled by another tab or device.",
+        activeStudy: { ...existing, elapsedSeconds: getActiveElapsedSeconds(existing) },
+      });
+    }
 
     if (getActiveElapsedSeconds(existing) > MAX_ACTIVE_STUDY_SECONDS) {
       await prisma.activeStudySession.deleteMany({ where: { userId } });
@@ -794,24 +821,76 @@ async function stopActiveStudy(req, res) {
 async function takeoverActiveStudy(req, res) {
   try {
     const userId = getUserId(req);
-    const { ownerId, clientId, studiedSeconds, subject, topic, type, ownerLabel } = req.body || {};
-    const studied = normalizeSeconds(studiedSeconds);
+    const {
+      ownerId,
+      clientId,
+      studiedSeconds = 0,
+      saveFullTime = false,
+      subject,
+      topic,
+      type,
+      ownerLabel,
+      action = "restart",
+    } = req.body || {};
+
     if (!userId) return res.status(401).json({ success: false, message: "User authentication required." });
-    if (!ownerId || !clientId) return res.status(400).json({ success: false, message: "ownerId and clientId are required." });
-    if (studied === null) return res.status(400).json({ success: false, message: "studiedSeconds must be a valid non-negative number." });
+    if (!ownerId) return res.status(400).json({ success: false, message: "ownerId is required." });
+    if (!["continue", "restart", "stop_only"].includes(action)) {
+      return res.status(400).json({ success: false, message: "Invalid takeover action." });
+    }
+
+    const requestedStudied =
+      action === "continue" || saveFullTime ? 0 : normalizeSeconds(studiedSeconds);
+    if (action !== "continue" && !saveFullTime && requestedStudied === null) {
+      return res.status(400).json({ success: false, message: "studiedSeconds must be a valid non-negative number." });
+    }
 
     const result = await prisma.$transaction(async (tx) => {
       const existing = await tx.activeStudySession.findUnique({ where: { userId } });
       if (!existing) throw Object.assign(new Error("NO_ACTIVE_TIMER"), { code: "NO_ACTIVE_TIMER" });
-      if (existing.ownerId === ownerId) throw Object.assign(new Error("ALREADY_OWNER"), { code: "ALREADY_OWNER" });
 
       const now = new Date();
-      const elapsedSeconds = existing.isRunning
-        ? Number(existing.accumulatedSeconds || 0) + Math.max(0, Math.floor((now.getTime() - new Date(existing.lastHeartbeatAt).getTime()) / 1000))
-        : Number(existing.accumulatedSeconds || 0);
+      const elapsedSeconds = getActiveElapsedSeconds(existing, now.getTime());
 
+      if (elapsedSeconds > MAX_ACTIVE_STUDY_SECONDS) {
+        await tx.activeStudySession.delete({ where: { userId } });
+        return { exceededMax: true };
+      }
+
+      if (existing.ownerId === ownerId) {
+        throw Object.assign(new Error("ALREADY_OWNER"), {
+          code: "ALREADY_OWNER",
+          activeStudy: { ...existing, elapsedSeconds },
+        });
+      }
+
+      if (action === "continue") {
+        const activeStudy = await tx.activeStudySession.update({
+          where: { userId },
+          data: {
+            accumulatedSeconds: elapsedSeconds,
+            isRunning: true,
+            pausedAt: null,
+            lastHeartbeatAt: now,
+            ownerId: String(ownerId),
+            ownerLabel: ownerLabel ? String(ownerLabel) : existing.ownerLabel,
+          },
+        });
+        return {
+          exceededMax: false,
+          action: "continue",
+          activeStudy: { ...activeStudy, elapsedSeconds },
+          completedSession: null,
+          previousElapsedSeconds: elapsedSeconds,
+        };
+      }
+
+      const studied = saveFullTime ? elapsedSeconds : requestedStudied;
       if (studied > elapsedSeconds) {
-        throw Object.assign(new Error("STUDIED_TIME_EXCEEDS_TIMER"), { code: "STUDIED_TIME_EXCEEDS_TIMER", elapsedSeconds });
+        throw Object.assign(new Error("STUDIED_TIME_EXCEEDS_TIMER"), {
+          code: "STUDIED_TIME_EXCEEDS_TIMER",
+          elapsedSeconds,
+        });
       }
 
       let completedSession = null;
@@ -820,7 +899,12 @@ async function takeoverActiveStudy(req, res) {
           where: { userId, completedAt: { not: null } },
           orderBy: { completedAt: "desc" },
         });
-        const shouldMerge = Boolean(previous?.completedAt && existing.startedAt && existing.startedAt.getTime() >= previous.completedAt.getTime() && existing.startedAt.getTime() - previous.completedAt.getTime() < SESSION_MERGE_GAP_MS);
+        const shouldMerge = Boolean(
+          previous?.completedAt &&
+          existing.startedAt &&
+          existing.startedAt.getTime() >= previous.completedAt.getTime() &&
+          existing.startedAt.getTime() - previous.completedAt.getTime() < SESSION_MERGE_GAP_MS
+        );
         if (shouldMerge) {
           completedSession = await tx.studySession.update({
             where: { id: previous.id },
@@ -829,7 +913,7 @@ async function takeoverActiveStudy(req, res) {
         } else {
           completedSession = await tx.studySession.create({
             data: {
-              clientId,
+              clientId: String(clientId || crypto.randomUUID()),
               userId,
               subject: String(existing.subject || "No subject"),
               topic: String(existing.topic || "No topic"),
@@ -843,6 +927,17 @@ async function takeoverActiveStudy(req, res) {
       }
 
       await tx.activeStudySession.delete({ where: { userId } });
+
+      if (action === "stop_only") {
+        return {
+          exceededMax: false,
+          action: "stop_only",
+          activeStudy: null,
+          completedSession,
+          previousElapsedSeconds: elapsedSeconds,
+        };
+      }
+
       const newNow = new Date();
       const activeStudy = await tx.activeStudySession.create({
         data: {
@@ -858,13 +953,37 @@ async function takeoverActiveStudy(req, res) {
           ownerLabel: ownerLabel ? String(ownerLabel) : null,
         },
       });
-      return { activeStudy, completedSession, previousElapsedSeconds: elapsedSeconds };
+      return {
+        exceededMax: false,
+        action: "restart",
+        activeStudy: { ...activeStudy, elapsedSeconds: 0 },
+        completedSession,
+        previousElapsedSeconds: elapsedSeconds,
+      };
     }, { isolationLevel: "Serializable" });
 
-    return res.json({ success: true, message: "Timer taken over successfully.", ...result });
+    if (result.exceededMax) {
+      return res.status(409).json({
+        success: false,
+        code: "MAX_SESSION_DURATION_EXCEEDED",
+        autoReset: true,
+        message: "Previous timer exceeded 10 hours and was automatically reset to 0.",
+      });
+    }
+
+    return res.json({
+      success: true,
+      message:
+        action === "continue"
+          ? "Timer continued on this device."
+          : action === "stop_only"
+            ? "Previous timer stopped."
+            : "Timer taken over successfully.",
+      ...result,
+    });
   } catch (error) {
     if (error?.code === "NO_ACTIVE_TIMER") return res.status(404).json({ success: false, code: "NO_ACTIVE_TIMER", message: "The other timer is no longer active." });
-    if (error?.code === "ALREADY_OWNER") return res.status(409).json({ success: false, code: "ALREADY_OWNER", message: "This tab already owns the timer." });
+    if (error?.code === "ALREADY_OWNER") return res.status(409).json({ success: false, code: "ALREADY_OWNER", message: "This tab already owns the timer.", activeStudy: error.activeStudy || null });
     if (error?.code === "STUDIED_TIME_EXCEEDS_TIMER") return res.status(400).json({ success: false, code: error.code, elapsedSeconds: error.elapsedSeconds, message: "Studied time cannot exceed the timer's recorded time." });
     console.error("TAKEOVER ACTIVE STUDY ERROR:", error);
     return res.status(500).json({ success: false, message: "Failed to take over the active timer." });

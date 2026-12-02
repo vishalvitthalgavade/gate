@@ -17,12 +17,17 @@ import {
   ShieldCheck,
   Target,
   X,
+  ArrowRightLeft,
 } from "lucide-react";
 
 import { GATE_SYLLABUS } from "../data/syllabus";
 import { useStudy } from "../context/useStudy";
 import { useTheme } from "../context/ThemeContext";
-import { useTimerControls, useTimerTick } from "../context/TimerContext";
+import {
+  getRemoteElapsedSeconds,
+  useTimerControls,
+  useTimerTick,
+} from "../context/TimerContext";
 import CustomSelect from "../components/CustomSelect";
 import ConfirmDialog from "../components/ConfirmDialog";
 
@@ -58,6 +63,335 @@ function formatShortTime(totalSeconds) {
     seconds
   ).padStart(2, "0")}`;
 }
+
+const RemoteElapsedText = memo(function RemoteElapsedText({ study }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!study?.isRunning) return undefined;
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [study?.isRunning, study?.syncedAtMs]);
+
+  return <span>{formatTime(getRemoteElapsedSeconds(study, nowMs))}</span>;
+});
+
+const TimerConflictModal = memo(function TimerConflictModal({
+  timerConflict,
+  takeOverTimer,
+  dismissTimerConflict,
+}) {
+  const activeStudy = timerConflict?.activeStudy || null;
+  const isRemoteRunning = Boolean(activeStudy?.isRunning);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [action, setAction] = useState("continue");
+  const [durationChoice, setDurationChoice] = useState("full");
+  const [customMinutes, setCustomMinutes] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!isRemoteRunning) return undefined;
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [isRemoteRunning, activeStudy?.syncedAtMs]);
+
+  const liveSeconds = getRemoteElapsedSeconds(activeStudy, nowMs);
+  const maxMinutes = Math.max(0, Number((liveSeconds / 60).toFixed(2)));
+  const customParsed = Number(customMinutes);
+  const customSeconds =
+    durationChoice === "custom" && customMinutes !== "" && Number.isFinite(customParsed)
+      ? Math.round(customParsed * 60)
+      : null;
+  const isCustomInvalid =
+    action !== "continue" &&
+    durationChoice === "custom" &&
+    (customSeconds === null || customSeconds < 0 || customSeconds > liveSeconds);
+
+  const remoteSubject =
+    activeStudy?.subject && activeStudy.subject !== "No subject"
+      ? activeStudy.subject
+      : "";
+  const remoteTopic =
+    activeStudy?.topic && activeStudy.topic !== "No topic"
+      ? activeStudy.topic
+      : "";
+
+  async function handleConfirm() {
+    if (submitting || isCustomInvalid) return;
+    setError("");
+    setSubmitting(true);
+    try {
+      let result;
+      if (action === "continue") {
+        result = await takeOverTimer({ action: "continue" });
+      } else if (durationChoice === "full") {
+        result = await takeOverTimer({ action, saveFullTime: true });
+      } else if (durationChoice === "discard") {
+        result = await takeOverTimer({ action, studiedSeconds: 0, saveFullTime: false });
+      } else {
+        result = await takeOverTimer({
+          action,
+          studiedSeconds: customSeconds,
+          saveFullTime: false,
+        });
+      }
+
+      if (!result?.ok) {
+        setError(
+          result?.data?.message ||
+            "The other timer changed before takeover. Please try again."
+        );
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const submitLabel = submitting
+    ? "Updating…"
+    : action === "continue"
+      ? isRemoteRunning
+        ? "Continue Here"
+        : "Resume Here"
+      : action === "stop_only"
+        ? durationChoice === "discard"
+          ? "Discard Remote"
+          : "Stop & Save Remote"
+        : durationChoice === "discard"
+          ? "Discard & Start New"
+          : "Save & Start New";
+
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+      <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-zinc-700 dark:bg-zinc-950 sm:p-6">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
+            <ArrowRightLeft size={19} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+              {isRemoteRunning
+                ? "⏱️ Timer running on another device"
+                : "⏸️ Paused timer on another device"}
+            </h2>
+            <p className="mt-1 text-xs leading-5 text-slate-600 dark:text-zinc-400">
+              Choose how you want to take control or handle that session.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-zinc-800 dark:bg-zinc-900/60">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    isRemoteRunning
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                  }`}
+                >
+                  {isRemoteRunning ? "● Live" : "⏸ Paused"}
+                </span>
+                <span className="text-[11px] font-medium text-slate-700 dark:text-zinc-300">
+                  {activeStudy?.type || "Regular Timer"}
+                </span>
+              </div>
+              <p className="mt-1.5 truncate text-xs font-medium text-slate-700 dark:text-zinc-300">
+                {activeStudy?.ownerLabel || "Another tab or device"}
+              </p>
+              {(remoteSubject || remoteTopic) && (
+                <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-zinc-400">
+                  {[remoteSubject, remoteTopic].filter(Boolean).join(" • ")}
+                </p>
+              )}
+            </div>
+            <div className="shrink-0 text-right">
+              <span className="font-mono text-lg font-bold text-slate-900 dark:text-white">
+                {formatTime(liveSeconds)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4 space-y-2">
+          <button
+            type="button"
+            onClick={() => {
+              setAction("continue");
+              setError("");
+            }}
+            className={`w-full rounded-xl border p-3 text-left transition ${
+              action === "continue"
+                ? "border-purple-500 bg-purple-500/10"
+                : "border-slate-200 hover:bg-slate-50 dark:border-zinc-800 dark:hover:bg-zinc-900/60"
+            }`}
+          >
+            <p className="text-xs font-semibold text-slate-900 dark:text-white">
+              {isRemoteRunning
+                ? "🔄 Continue live timer here (Recommended)"
+                : "▶️ Resume & continue that timer here"}
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-600 dark:text-zinc-400">
+              Transfers ownership here without resetting {formatTime(liveSeconds)}.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAction("restart");
+              setError("");
+            }}
+            className={`w-full rounded-xl border p-3 text-left transition ${
+              action === "restart"
+                ? "border-purple-500 bg-purple-500/10"
+                : "border-slate-200 hover:bg-slate-50 dark:border-zinc-800 dark:hover:bg-zinc-900/60"
+            }`}
+          >
+            <p className="text-xs font-semibold text-slate-900 dark:text-white">
+              💾 Finish previous &amp; start fresh (00:00:00)
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-600 dark:text-zinc-400">
+              Saves or trims the other session, then starts a new timer here.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAction("stop_only");
+              setError("");
+            }}
+            className={`w-full rounded-xl border p-3 text-left transition ${
+              action === "stop_only"
+                ? "border-purple-500 bg-purple-500/10"
+                : "border-slate-200 hover:bg-slate-50 dark:border-zinc-800 dark:hover:bg-zinc-900/60"
+            }`}
+          >
+            <p className="text-xs font-semibold text-slate-900 dark:text-white">
+              ⏹️ Stop other timer only
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-600 dark:text-zinc-400">
+              Save or discard the remote timer without starting one here.
+            </p>
+          </button>
+        </div>
+
+        {action !== "continue" && (
+          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-zinc-800 dark:bg-zinc-900/50">
+            <span className="block text-xs font-medium text-slate-700 dark:text-zinc-300">
+              How much of the other timer should be saved?
+            </span>
+            <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setDurationChoice("full");
+                  setError("");
+                }}
+                className={`rounded-lg border px-2 py-2 text-[11px] font-semibold transition ${
+                  durationChoice === "full"
+                    ? "border-purple-500 bg-purple-600 text-white"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                }`}
+              >
+                Full time
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDurationChoice("discard");
+                  setError("");
+                }}
+                className={`rounded-lg border px-2 py-2 text-[11px] font-semibold transition ${
+                  durationChoice === "discard"
+                    ? "border-rose-500 bg-rose-600 text-white"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                }`}
+              >
+                Discard (0m)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDurationChoice("custom");
+                  if (customMinutes === "") {
+                    setCustomMinutes(String(maxMinutes));
+                  }
+                  setError("");
+                }}
+                className={`rounded-lg border px-2 py-2 text-[11px] font-semibold transition ${
+                  durationChoice === "custom"
+                    ? "border-purple-500 bg-purple-600 text-white"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                }`}
+              >
+                Custom
+              </button>
+            </div>
+
+            {durationChoice === "custom" && (
+              <div className="mt-3">
+                <div className="relative">
+                  <input
+                    type="number"
+                    min="0"
+                    max={maxMinutes}
+                    step="0.1"
+                    value={customMinutes}
+                    onChange={(e) => {
+                      setCustomMinutes(e.target.value);
+                      setError("");
+                    }}
+                    placeholder={`0 – ${maxMinutes}`}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-20 text-sm text-slate-900 outline-none transition focus:border-purple-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+                  />
+                  <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-xs text-slate-500 dark:text-zinc-400">
+                    minutes
+                  </span>
+                </div>
+                <p className="mt-1.5 text-[10px] text-slate-500 dark:text-zinc-400">
+                  Max allowed right now: {maxMinutes} min ({formatTime(liveSeconds)}).
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {error && (
+          <p className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+            {error}
+          </p>
+        )}
+
+        <div className="mt-5 flex gap-2">
+          <button
+            type="button"
+            onClick={dismissTimerConflict}
+            disabled={submitting}
+            className="flex-1 rounded-xl border border-slate-300 px-4 py-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900"
+          >
+            Keep other timer
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirm}
+            disabled={submitting || isCustomInvalid}
+            className="flex-1 rounded-xl bg-purple-600 px-4 py-3 text-xs font-semibold text-white transition hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {submitLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+});
 
 const MOTIVATIONAL_QUOTES = [
   // Attributions checked against the authors' works or institutional records.
@@ -427,8 +761,12 @@ function Timer() {
     restoring,
     isRunning,
     timerConflict,
+    remoteActiveStudy,
+    openTimerConflict,
     takeOverTimer,
     dismissTimerConflict,
+    ownershipLostNotice,
+    dismissOwnershipLostNotice,
     autoResetNotice,
     dismissAutoResetNotice,
   } = useTimerControls();
@@ -451,9 +789,7 @@ function Timer() {
   useEffect(() => {
     keepScreenOnRef.current = keepScreenOn;
   }, [keepScreenOn]);
-  const [takeoverMinutes, setTakeoverMinutes] = useState("");
-  const [takeoverSubmitting, setTakeoverSubmitting] = useState(false);
-  const [takeoverError, setTakeoverError] = useState("");
+  const [remoteContinuing, setRemoteContinuing] = useState(false);
   const wakeLockSupported = typeof navigator !== "undefined" && "wakeLock" in navigator;
 
   const availableTopics = useMemo(() => {
@@ -472,30 +808,16 @@ function Timer() {
     [availableTopics, selectedSubject]
   );
 
-  useEffect(() => {
-    if (!timerConflict) {
-      setTakeoverMinutes("");
-      setTakeoverSubmitting(false);
-    }
-  }, [timerConflict]);
-
-  const conflictElapsedSeconds = Number(timerConflict?.activeStudy?.elapsedSeconds || 0);
-  const conflictElapsedMinutes = Math.floor(conflictElapsedSeconds / 60);
-
-  async function handleTakeover() {
-    const minutes = Number(takeoverMinutes);
-    if (!Number.isFinite(minutes) || minutes < 0) return;
-    const studiedSeconds = Math.round(minutes * 60);
-    if (studiedSeconds > conflictElapsedSeconds) return;
-
-    setTakeoverSubmitting(true);
+  async function handleQuickContinueRemote() {
+    if (!remoteActiveStudy || remoteContinuing) return;
+    setRemoteContinuing(true);
     try {
-      const result = await takeOverTimer(studiedSeconds);
+      const result = await takeOverTimer({ action: "continue" });
       if (!result?.ok) {
-        setTakeoverError(result?.data?.message || "The other timer changed before takeover. Please try again.");
+        openTimerConflict(remoteActiveStudy);
       }
     } finally {
-      setTakeoverSubmitting(false);
+      setRemoteContinuing(false);
     }
   }
 
@@ -653,68 +975,12 @@ function Timer() {
     >
       <TimerTitleSync />
       {timerConflict && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-zinc-700 dark:bg-zinc-950 sm:p-6">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                <AlertTriangle size={19} />
-              </div>
-              <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-white">Timer already running</h2>
-                <p className="mt-1 text-xs leading-5 text-slate-600 dark:text-zinc-400">
-                  This account's timer is active in another tab or browser. Do you want to take control here?
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-zinc-800 dark:bg-zinc-900/60">
-              <div className="flex items-center justify-between gap-4 text-xs">
-                <span className="text-slate-600 dark:text-zinc-400">Recorded time in the other tab</span>
-                <span className="font-mono font-semibold text-slate-900 dark:text-white">{formatTime(conflictElapsedSeconds)}</span>
-              </div>
-              {timerConflict.activeStudy?.ownerLabel && (
-                <p className="mt-2 text-[10px] text-slate-500 dark:text-zinc-400">{timerConflict.activeStudy.ownerLabel}</p>
-              )}
-            </div>
-
-            <label className="mt-5 block">
-              <span className="mb-2 block text-xs font-medium text-slate-700 dark:text-zinc-300">How much did you actually study?</span>
-              <div className="relative">
-                <input
-                  type="number"
-                  min="0"
-                  max={Math.max(0, conflictElapsedMinutes)}
-                  step="0.1"
-                  value={takeoverMinutes}
-                  onChange={(e) => setTakeoverMinutes(e.target.value)}
-                  placeholder={`0 – ${conflictElapsedMinutes} minutes`}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 pr-20 text-sm text-slate-900 outline-none transition focus:border-purple-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-                />
-                <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-xs text-slate-500 dark:text-zinc-400">minutes</span>
-              </div>
-              <p className="mt-2 text-[10px] text-slate-500 dark:text-zinc-400">Only the amount you enter will be recorded for the previous timer.</p>
-            </label>
-
-            <div className="mt-5 flex gap-2">
-              <button
-                type="button"
-                onClick={dismissTimerConflict}
-                disabled={takeoverSubmitting}
-                className="flex-1 rounded-xl border border-slate-300 px-4 py-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900"
-              >
-                Keep other timer
-              </button>
-              <button
-                type="button"
-                onClick={handleTakeover}
-                disabled={takeoverSubmitting || takeoverMinutes === "" || Number(takeoverMinutes) < 0 || Number(takeoverMinutes) * 60 > conflictElapsedSeconds}
-                className="flex-1 rounded-xl bg-purple-600 px-4 py-3 text-xs font-semibold text-white transition hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {takeoverSubmitting ? "Taking over…" : "Take control"}
-              </button>
-            </div>
-          </div>
-        </div>
+        <TimerConflictModal
+          key={timerConflict.activeStudy?.id || timerConflict.mode}
+          timerConflict={timerConflict}
+          takeOverTimer={takeOverTimer}
+          dismissTimerConflict={dismissTimerConflict}
+        />
       )}
 
       <div className="mx-auto w-full max-w-5xl px-0.5 py-1 sm:px-4 sm:py-4 lg:px-6">
@@ -820,6 +1086,87 @@ function Timer() {
             >
               <X size={16} />
             </button>
+          </div>
+        )}
+
+        {ownershipLostNotice && (
+          <div
+            role="status"
+            className="mb-4 flex items-start justify-between gap-3 rounded-2xl border border-sky-500/30 bg-sky-500/10 p-3.5 text-xs leading-5 text-sky-900 dark:text-sky-200 sm:p-4 sm:text-sm"
+          >
+            <div className="flex items-start gap-2.5">
+              <ArrowRightLeft size={17} className="mt-0.5 shrink-0 text-sky-600 dark:text-sky-400" />
+              <div>
+                <p className="font-semibold">
+                  Control moved to {ownershipLostNotice.ownerLabel}
+                </p>
+                <p className="mt-0.5 opacity-90">
+                  This tab stopped automatically so your study time isn&apos;t double-counted.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={dismissOwnershipLostNotice}
+              aria-label="Dismiss control change notice"
+              className="shrink-0 rounded-lg p-1.5 text-sky-700 hover:bg-sky-500/15 dark:text-sky-300"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
+
+        {remoteActiveStudy && !isRunning && (
+          <div
+            role="status"
+            className="mb-4 flex flex-col gap-3 rounded-2xl border border-purple-500/30 bg-purple-500/10 p-3.5 text-xs text-slate-800 dark:text-zinc-200 sm:flex-row sm:items-center sm:justify-between sm:p-4"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    remoteActiveStudy.isRunning
+                      ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                      : "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                  }`}
+                >
+                  {remoteActiveStudy.isRunning ? "● Active elsewhere" : "⏸ Paused elsewhere"}
+                </span>
+                <span className="font-mono text-sm font-bold text-slate-900 dark:text-white">
+                  <RemoteElapsedText study={remoteActiveStudy} />
+                </span>
+                <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+                  {remoteActiveStudy.type || "Regular Timer"}
+                </span>
+              </div>
+              <p className="mt-1 truncate text-xs text-slate-700 dark:text-zinc-300">
+                {remoteActiveStudy.ownerLabel || "Another tab or device"}
+                {remoteActiveStudy.subject && remoteActiveStudy.subject !== "No subject"
+                  ? ` • ${remoteActiveStudy.subject}`
+                  : ""}
+                {remoteActiveStudy.topic && remoteActiveStudy.topic !== "No topic"
+                  ? ` (${remoteActiveStudy.topic})`
+                  : ""}
+              </p>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={handleQuickContinueRemote}
+                disabled={remoteContinuing}
+                className="flex-1 rounded-xl bg-purple-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-purple-500 disabled:opacity-50 sm:flex-initial"
+              >
+                {remoteContinuing ? "Moving…" : "🔄 Continue here"}
+              </button>
+              <button
+                type="button"
+                onClick={() => openTimerConflict(remoteActiveStudy)}
+                className="flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 sm:flex-initial"
+              >
+                Options…
+              </button>
+            </div>
           </div>
         )}
 

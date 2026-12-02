@@ -60,12 +60,54 @@ function getTimerOwnerId() {
 
 function getTimerOwnerLabel() {
   try {
-    const ua = navigator.userAgent || "Browser";
-    const platform = navigator.userAgentData?.platform || navigator.platform || "Device";
-    return `${platform} • ${ua.includes("Mobile") ? "Mobile" : "Browser"}`;
+    const ua = navigator.userAgent || "";
+    const uaData = navigator.userAgentData;
+    const isMobile =
+      typeof uaData?.mobile === "boolean"
+        ? uaData.mobile
+        : /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+
+    let os = "Device";
+    if (/Android/i.test(ua) || uaData?.platform === "Android") os = "Android";
+    else if (/iPhone|iPad|iPod/i.test(ua)) os = /iPad/i.test(ua) ? "iPad" : "iPhone";
+    else if (/Windows/i.test(ua) || uaData?.platform === "Windows") os = "Windows";
+    else if (/Mac/i.test(ua) || uaData?.platform === "macOS") os = "Mac";
+    else if (/Linux/i.test(ua) || uaData?.platform === "Linux") os = "Linux";
+
+    let browser = "Browser";
+    if (/Edg\//i.test(ua)) browser = "Edge";
+    else if (/OPR\//i.test(ua) || /Opera/i.test(ua)) browser = "Opera";
+    else if (/Chrome\//i.test(ua) || /CriOS\//i.test(ua)) browser = "Chrome";
+    else if (/Firefox\//i.test(ua) || /FxiOS\//i.test(ua)) browser = "Firefox";
+    else if (/Safari/i.test(ua)) browser = "Safari";
+
+    return `${isMobile ? "📱" : "💻"} ${os} ${isMobile ? "Mobile" : "PC"} (${browser})`;
   } catch {
-    return "Browser tab";
+    return "💻 Browser tab";
   }
+}
+
+function withSyncTimestamp(study) {
+  if (!study) return null;
+  const elapsedSeconds = Math.min(
+    MAX_SESSION_SECONDS,
+    Math.max(0, Number(study.elapsedSeconds ?? study.accumulatedSeconds ?? 0) || 0)
+  );
+  return {
+    ...study,
+    elapsedSeconds,
+    syncedAtMs: Date.now(),
+  };
+}
+
+export function getRemoteElapsedSeconds(study, nowMs = Date.now()) {
+  if (!study) return 0;
+  const base = Number(study.elapsedSeconds ?? study.accumulatedSeconds ?? 0) || 0;
+  if (!study.isRunning || !study.syncedAtMs) {
+    return Math.min(MAX_SESSION_SECONDS, Math.max(0, base));
+  }
+  const delta = Math.max(0, Math.floor((nowMs - study.syncedAtMs) / 1000));
+  return Math.min(MAX_SESSION_SECONDS, base + delta);
 }
 
 function loadSavedTimer(userId, ownerId) {
@@ -437,6 +479,8 @@ export function TimerProvider({ children }) {
     Boolean(userId && !init.saved && (typeof navigator === "undefined" || navigator.onLine))
   );
   const [timerConflict, setTimerConflict] = useState(null);
+  const [remoteActiveStudy, setRemoteActiveStudy] = useState(null);
+  const [ownershipLostNotice, setOwnershipLostNotice] = useState(null);
   const [autoResetNotice, setAutoResetNotice] = useState(
     Boolean(init.simple.autoResetExceeded)
   );
@@ -467,6 +511,11 @@ export function TimerProvider({ children }) {
   const timerEpochRef = useRef(0);
   const autoSaveInFlightRef = useRef(null);
   const timerChannelRef = useRef(null);
+  const remoteActiveStudyRef = useRef(null);
+  const timerConflictRef = useRef(null);
+  const remoteSyncInFlightRef = useRef(false);
+  const lastRemoteSyncAtRef = useRef(0);
+  const handleOwnershipLostRef = useRef(null);
 
   pomodoroModeRef.current = pomodoroMode;
   pomodoroRunningRef.current = pomodoroRunning;
@@ -480,6 +529,8 @@ export function TimerProvider({ children }) {
   timerNotificationActiveRef.current = timerNotificationActive;
   simpleSecondsRef.current = simpleSeconds;
   pomodoroSecondsRef.current = pomodoroSeconds;
+  remoteActiveStudyRef.current = remoteActiveStudy;
+  timerConflictRef.current = timerConflict;
 
   const activeStudyRequest = useCallback(
     async (endpoint, body = {}, method = "POST", extraOptions = {}) => {
@@ -561,6 +612,19 @@ export function TimerProvider({ children }) {
     return Math.max(0, totalStudySeconds - remaining);
   }, [pomodoroSettings.study]);
 
+  const broadcastTimerSync = useCallback((payload) => {
+    try {
+      timerChannelRef.current?.postMessage({
+        type: "TIMER_OWNERSHIP_SYNC",
+        senderOwnerId: timerOwnerIdRef.current,
+        senderOwnerLabel: timerOwnerLabelRef.current,
+        ...payload,
+      });
+    } catch {
+      // Ignore BroadcastChannel failures.
+    }
+  }, []);
+
   const startActiveSimpleStudy = useCallback(async () => {
     const result = await activeStudyRequest(
       "/sessions/active/start",
@@ -578,7 +642,11 @@ export function TimerProvider({ children }) {
     );
 
     if (!result.ok && result.status === 409 && result.data?.code === "TIMER_ALREADY_RUNNING") {
-      setTimerConflict({ mode: "simple", activeStudy: result.data.activeStudy || null });
+      const syncedRemote = withSyncTimestamp(result.data.activeStudy);
+      setRemoteActiveStudy(syncedRemote);
+      setTimerConflict({ mode: "simple", activeStudy: syncedRemote });
+    } else if (!result.ok && result.status === 409 && result.data?.code === "MAX_SESSION_DURATION_EXCEEDED") {
+      autoResetExceededTimerRef.current?.(false);
     }
 
     return result;
@@ -601,7 +669,11 @@ export function TimerProvider({ children }) {
     );
 
     if (!result.ok && result.status === 409 && result.data?.code === "TIMER_ALREADY_RUNNING") {
-      setTimerConflict({ mode: "pomodoro", activeStudy: result.data.activeStudy || null });
+      const syncedRemote = withSyncTimestamp(result.data.activeStudy);
+      setRemoteActiveStudy(syncedRemote);
+      setTimerConflict({ mode: "pomodoro", activeStudy: syncedRemote });
+    } else if (!result.ok && result.status === 409 && result.data?.code === "MAX_SESSION_DURATION_EXCEEDED") {
+      autoResetExceededTimerRef.current?.(false);
     }
 
     return result;
@@ -639,17 +711,13 @@ export function TimerProvider({ children }) {
         return;
       }
       if (!result.ok && result.status === 409 && result.data?.code === "TIMER_OWNERSHIP_LOST") {
-        setSimpleRunning(false);
-        simpleStartedAtRef.current = null;
-        simpleBaseRef.current = getSimpleElapsedSeconds();
+        handleOwnershipLostRef.current?.(result.data?.activeStudy || null);
         await refreshFromServer();
-        try { timerChannelRef.current?.postMessage({ type: "TIMER_OWNERSHIP_LOST" }); } catch {}
         return;
       }
       if (!result.ok && result.status === 404) {
-        setSimpleRunning(false);
-        simpleStartedAtRef.current = null;
-        simpleBaseRef.current = getSimpleElapsedSeconds();
+        handleOwnershipLostRef.current?.(null);
+        await refreshFromServer();
         return;
       }
 
@@ -681,15 +749,13 @@ export function TimerProvider({ children }) {
         return;
       }
       if (!result.ok && result.status === 409 && result.data?.code === "TIMER_OWNERSHIP_LOST") {
-        setPomodoroRunning(false);
-        pomodoroEndAtRef.current = null;
+        handleOwnershipLostRef.current?.(result.data?.activeStudy || null);
         await refreshFromServer();
-        try { timerChannelRef.current?.postMessage({ type: "TIMER_OWNERSHIP_LOST" }); } catch {}
         return;
       }
       if (!result.ok && result.status === 404) {
-        setPomodoroRunning(false);
-        pomodoroEndAtRef.current = null;
+        handleOwnershipLostRef.current?.(null);
+        await refreshFromServer();
         return;
       }
     }
@@ -702,7 +768,7 @@ export function TimerProvider({ children }) {
 
   const pauseActiveStudy = useCallback(
     async (seconds) => {
-      await activeStudyRequest(
+      const result = await activeStudyRequest(
         "/sessions/active/pause",
         {
           accumulatedSeconds: seconds,
@@ -711,8 +777,12 @@ export function TimerProvider({ children }) {
         "POST",
         { keepalive: true }
       );
+      if (!result.ok && result.status === 409 && result.data?.code === "TIMER_OWNERSHIP_LOST") {
+        handleOwnershipLostRef.current?.(result.data?.activeStudy || null);
+        await refreshFromServer();
+      }
     },
-    [activeStudyRequest]
+    [activeStudyRequest, refreshFromServer]
   );
 
   const stopActiveStudy = useCallback(async ({ save = false, duration = 0, type = "Regular Timer", startedAt = null } = {}) => {
@@ -814,6 +884,71 @@ export function TimerProvider({ children }) {
     [userId]
   );
 
+  const handleOwnershipLost = useCallback(
+    (remoteStudy = null, fallbackLabel = "") => {
+      timerEpochRef.current += 1;
+      simpleStartInFlightRef.current = false;
+      clearPendingServerStop();
+
+      setTimerNotificationActive(false);
+      updateMediaSessionState({ active: false });
+      void closeTimerNotification(timerOwnerIdRef.current);
+
+      simpleRunningRef.current = false;
+      setSimpleRunning(false);
+      simpleStartedAtRef.current = null;
+      simpleSessionStartedAtRef.current = null;
+      simpleBaseRef.current = 0;
+      setSimpleSeconds(0);
+      setSimplePausedAt(null);
+
+      pomodoroRunningRef.current = false;
+      setPomodoroRunning(false);
+      pomodoroEndAtRef.current = null;
+      pomodoroSessionStartedAtRef.current = null;
+      setPomodoroPausedAt(null);
+      setPomodoroMode("study");
+      const defaultPomodoroSeconds = pomodoroSettings.study * 60;
+      setPomodoroSeconds(defaultPomodoroSeconds);
+
+      persistSnapshotNow({
+        simpleRunning: false,
+        simpleSeconds: 0,
+        simpleBase: 0,
+        simpleStartedAt: null,
+        simpleSessionStartedAt: null,
+        simplePausedAt: null,
+        pomodoroMode: "study",
+        pomodoroRunning: false,
+        pomodoroSeconds: defaultPomodoroSeconds,
+        pomodoroEndAt: null,
+        pomodoroSessionStartedAt: null,
+        pomodoroPausedAt: null,
+      });
+
+      const normalizedRemote =
+        remoteStudy && remoteStudy.ownerId !== timerOwnerIdRef.current
+          ? withSyncTimestamp(remoteStudy)
+          : null;
+      setRemoteActiveStudy(normalizedRemote);
+
+      setOwnershipLostNotice({
+        ownerLabel:
+          normalizedRemote?.ownerLabel ||
+          fallbackLabel ||
+          "Another tab or device",
+        at: Date.now(),
+      });
+    },
+    [persistSnapshotNow, pomodoroSettings.study]
+  );
+
+  handleOwnershipLostRef.current = handleOwnershipLost;
+
+  const dismissOwnershipLostNotice = useCallback(() => {
+    setOwnershipLostNotice(null);
+  }, []);
+
   const startSimpleTimer = useCallback(async () => {
     if (autoSaveInFlightRef.current) {
       try {
@@ -832,6 +967,7 @@ export function TimerProvider({ children }) {
     }
 
     clearPendingServerStop();
+    setOwnershipLostNotice(null);
     if (isMobileNotificationSupported()) {
       primeMediaSessionForGesture();
     }
@@ -843,6 +979,8 @@ export function TimerProvider({ children }) {
     });
 
     const base = simpleBaseRef.current;
+    const hadExistingSession = Boolean(simpleSessionStartedAtRef.current);
+    const prevPausedAt = simplePausedAtRef.current;
     const startedAt = Date.now();
     const startEpoch = ++timerEpochRef.current;
 
@@ -897,31 +1035,49 @@ export function TimerProvider({ children }) {
       }
 
       if (!result.ok) {
-        const currentElapsed = Math.max(
-          0,
-          base + Math.floor((Date.now() - startedAt) / 1000)
-        );
-        simpleBaseRef.current = currentElapsed;
+        simpleBaseRef.current = base;
         simpleStartedAtRef.current = null;
+        if (!hadExistingSession) {
+          simpleSessionStartedAtRef.current = null;
+        }
         simpleRunningRef.current = false;
-        setSimpleSeconds(currentElapsed);
+        setSimpleSeconds(base);
         setSimpleRunning(false);
-        setTimerNotificationActive(false);
-        void closeTimerNotification(timerOwnerIdRef.current);
+        setSimplePausedAt(hadExistingSession ? prevPausedAt : null);
+        setTimerNotificationActive(hadExistingSession && base > 0);
+        if (!hadExistingSession || base <= 0) {
+          void closeTimerNotification(timerOwnerIdRef.current);
+        }
         persistSnapshotNow({
           simpleRunning: false,
-          simpleSeconds: currentElapsed,
-          simpleBase: currentElapsed,
+          simpleSeconds: base,
+          simpleBase: base,
           simpleStartedAt: null,
+          simpleSessionStartedAt: simpleSessionStartedAtRef.current,
+          simplePausedAt: hadExistingSession ? prevPausedAt : null,
         });
         return false;
       }
 
+      setRemoteActiveStudy(null);
+      broadcastTimerSync({
+        active: true,
+        activeStudy: result.data?.activeStudy || {
+          ownerId: timerOwnerIdRef.current,
+          ownerLabel: timerOwnerLabelRef.current,
+          subject: selectedSubjectRef.current || "No subject",
+          topic: selectedTopicRef.current || "No topic",
+          type: "Regular Timer",
+          accumulatedSeconds: base,
+          elapsedSeconds: base,
+          isRunning: true,
+        },
+      });
       return true;
     } finally {
       simpleStartInFlightRef.current = false;
     }
-  }, [persistSnapshotNow, startActiveSimpleStudy, stopActiveStudy]);
+  }, [broadcastTimerSync, persistSnapshotNow, startActiveSimpleStudy, stopActiveStudy]);
 
   const pauseSimpleTimer = useCallback(() => {
     if (!simpleRunningRef.current) {
@@ -944,8 +1100,21 @@ export function TimerProvider({ children }) {
       simpleStartedAt: null,
       simplePausedAt: pausedAt,
     });
+    broadcastTimerSync({
+      active: true,
+      activeStudy: {
+        ownerId: timerOwnerIdRef.current,
+        ownerLabel: timerOwnerLabelRef.current,
+        subject: selectedSubjectRef.current || "No subject",
+        topic: selectedTopicRef.current || "No topic",
+        type: "Regular Timer",
+        accumulatedSeconds: elapsed,
+        elapsedSeconds: elapsed,
+        isRunning: false,
+      },
+    });
     void pauseActiveStudy(elapsed);
-  }, [getSimpleElapsedSeconds, pauseActiveStudy, persistSnapshotNow]);
+  }, [broadcastTimerSync, getSimpleElapsedSeconds, pauseActiveStudy, persistSnapshotNow]);
 
   const stopSimpleTimer = useCallback(async () => {
     if (!simpleRunningRef.current && !simpleSessionStartedAtRef.current) {
@@ -976,6 +1145,7 @@ export function TimerProvider({ children }) {
       simpleSessionStartedAt: null,
       simplePausedAt: null,
     });
+    broadcastTimerSync({ active: false });
     const stopResult = await stopActiveStudy({
       save: true,
       duration: finalSeconds,
@@ -986,7 +1156,7 @@ export function TimerProvider({ children }) {
     });
     if (stopResult?.ok) await refreshFromServer();
     return stopResult;
-  }, [getSimpleElapsedSeconds, persistSnapshotNow, refreshFromServer, stopActiveStudy, userId]);
+  }, [broadcastTimerSync, getSimpleElapsedSeconds, persistSnapshotNow, refreshFromServer, stopActiveStudy, userId]);
 
   const resetSimpleTimer = useCallback(() => {
     timerEpochRef.current += 1;
@@ -1009,8 +1179,9 @@ export function TimerProvider({ children }) {
       simpleSessionStartedAt: null,
       simplePausedAt: null,
     });
+    broadcastTimerSync({ active: false });
     void stopActiveStudy({ save: false });
-  }, [persistSnapshotNow, stopActiveStudy, userId]);
+  }, [broadcastTimerSync, persistSnapshotNow, stopActiveStudy, userId]);
 
   const autoResetExceededTimer = useCallback(
     (notifyServer = true) => {
@@ -1040,10 +1211,11 @@ export function TimerProvider({ children }) {
         simplePausedAt: null,
       });
       if (notifyServer) {
+        broadcastTimerSync({ active: false });
         void stopActiveStudy({ save: false });
       }
     },
-    [persistSnapshotNow, stopActiveStudy, userId]
+    [broadcastTimerSync, persistSnapshotNow, stopActiveStudy, userId]
   );
 
   const autoResetExceededTimerRef = useRef(autoResetExceededTimer);
@@ -1067,6 +1239,7 @@ export function TimerProvider({ children }) {
     }
 
     clearPendingServerStop();
+    setOwnershipLostNotice(null);
     if (isMobileNotificationSupported()) {
       primeMediaSessionForGesture();
     }
@@ -1077,6 +1250,10 @@ export function TimerProvider({ children }) {
     });
 
     const isStudyPhase = pomodoroModeRef.current === "study";
+    const hadExistingSession = Boolean(pomodoroSessionStartedAtRef.current);
+    const prevSeconds = pomodoroSecondsRef.current;
+    const prevPausedAt = pomodoroPausedAtRef.current;
+
     if (isStudyPhase && !pomodoroSessionStartedAtRef.current) {
       pomodoroSessionStartedAtRef.current = Date.now();
     }
@@ -1106,27 +1283,48 @@ export function TimerProvider({ children }) {
         return false;
       }
       if (!result.ok && result.status === 409) {
-        const remaining = Math.max(
-          0,
-          Math.ceil(((pomodoroEndAtRef.current || Date.now()) - Date.now()) / 1000)
-        );
         pomodoroEndAtRef.current = null;
         pomodoroRunningRef.current = false;
-        setPomodoroSeconds(remaining);
+        if (!hadExistingSession) {
+          pomodoroSessionStartedAtRef.current = null;
+        }
+        setPomodoroSeconds(prevSeconds);
         setPomodoroRunning(false);
-        setTimerNotificationActive(false);
-        void closeTimerNotification(timerOwnerIdRef.current);
+        setPomodoroPausedAt(hadExistingSession ? prevPausedAt : null);
+        setTimerNotificationActive(hadExistingSession);
+        if (!hadExistingSession) {
+          void closeTimerNotification(timerOwnerIdRef.current);
+        }
         persistSnapshotNow({
           pomodoroRunning: false,
-          pomodoroSeconds: remaining,
+          pomodoroSeconds: prevSeconds,
           pomodoroEndAt: null,
+          pomodoroSessionStartedAt: pomodoroSessionStartedAtRef.current,
+          pomodoroPausedAt: hadExistingSession ? prevPausedAt : null,
         });
         return false;
+      }
+      if (result.ok) {
+        const elapsed = Math.max(0, pomodoroSettings.study * 60 - prevSeconds);
+        setRemoteActiveStudy(null);
+        broadcastTimerSync({
+          active: true,
+          activeStudy: result.data?.activeStudy || {
+            ownerId: timerOwnerIdRef.current,
+            ownerLabel: timerOwnerLabelRef.current,
+            subject: selectedSubjectRef.current || "No subject",
+            topic: selectedTopicRef.current || "No topic",
+            type: "Pomodoro",
+            accumulatedSeconds: elapsed,
+            elapsedSeconds: elapsed,
+            isRunning: true,
+          },
+        });
       }
     }
 
     return true;
-  }, [persistSnapshotNow, startActivePomodoroStudy, stopActiveStudy]);
+  }, [broadcastTimerSync, persistSnapshotNow, pomodoroSettings.study, startActivePomodoroStudy, stopActiveStudy]);
 
   const pausePomodoro = useCallback(() => {
     if (!pomodoroRunningRef.current) {
@@ -1155,11 +1353,23 @@ export function TimerProvider({ children }) {
     });
 
     if (pomodoroModeRef.current === "study") {
-      void pauseActiveStudy(
-        Math.max(0, pomodoroSettings.study * 60 - remaining)
-      );
+      const elapsed = Math.max(0, pomodoroSettings.study * 60 - remaining);
+      broadcastTimerSync({
+        active: true,
+        activeStudy: {
+          ownerId: timerOwnerIdRef.current,
+          ownerLabel: timerOwnerLabelRef.current,
+          subject: selectedSubjectRef.current || "No subject",
+          topic: selectedTopicRef.current || "No topic",
+          type: "Pomodoro",
+          accumulatedSeconds: elapsed,
+          elapsedSeconds: elapsed,
+          isRunning: false,
+        },
+      });
+      void pauseActiveStudy(elapsed);
     }
-  }, [pauseActiveStudy, persistSnapshotNow, pomodoroSettings.study]);
+  }, [broadcastTimerSync, pauseActiveStudy, persistSnapshotNow, pomodoroSettings.study]);
 
   const resetPomodoro = useCallback(() => {
     timerEpochRef.current += 1;
@@ -1182,8 +1392,9 @@ export function TimerProvider({ children }) {
       pomodoroSessionStartedAt: null,
       pomodoroPausedAt: null,
     });
+    broadcastTimerSync({ active: false });
     void stopActiveStudy({ save: false });
-  }, [persistSnapshotNow, pomodoroSettings.study, stopActiveStudy, userId]);
+  }, [broadcastTimerSync, persistSnapshotNow, pomodoroSettings.study, stopActiveStudy, userId]);
 
   const completePomodoro = useCallback(async () => {
     timerEpochRef.current += 1;
@@ -1231,6 +1442,7 @@ export function TimerProvider({ children }) {
     playNotificationSound();
 
     if (completedMode === "study") {
+      broadcastTimerSync({ active: false });
       const stopResult = await stopActiveStudy({
         save: true,
         duration: pomodoroSettings.study * 60,
@@ -1242,6 +1454,7 @@ export function TimerProvider({ children }) {
       }
     }
   }, [
+    broadcastTimerSync,
     persistSnapshotNow,
     pomodoroSettings.longBreak,
     pomodoroSettings.sessionsBeforeLongBreak,
@@ -1262,6 +1475,7 @@ export function TimerProvider({ children }) {
     pomodoroEndAtRef.current = null;
 
     if (pomodoroModeRef.current === "study") {
+      broadcastTimerSync({ active: false });
       void stopActiveStudy({ save: false });
       pomodoroSessionStartedAtRef.current = null;
       const nextSeconds = pomodoroSettings.shortBreak * 60;
@@ -1287,7 +1501,7 @@ export function TimerProvider({ children }) {
         pomodoroPausedAt: null,
       });
     }
-  }, [persistSnapshotNow, pomodoroSettings.shortBreak, pomodoroSettings.study, stopActiveStudy]);
+  }, [broadcastTimerSync, persistSnapshotNow, pomodoroSettings.shortBreak, pomodoroSettings.study, stopActiveStudy]);
 
   // Auto-save a session only after it has remained paused for five minutes.
   // Resuming clears the pause timestamp and cancels the pending timeout.
@@ -1414,54 +1628,447 @@ export function TimerProvider({ children }) {
       channel = "BroadcastChannel" in window ? new BroadcastChannel("gate-timer-ownership") : null;
       timerChannelRef.current = channel;
       channel?.addEventListener("message", async (event) => {
-        if (event.data?.type !== "TIMER_TAKEN_OVER") return;
-        setSimpleRunning(false);
-        setPomodoroRunning(false);
-        simpleStartedAtRef.current = null;
-        pomodoroEndAtRef.current = null;
-        await refreshFromServer();
+        const msg = event.data;
+        if (!msg) return;
+        if (msg.senderOwnerId && msg.senderOwnerId === timerOwnerIdRef.current) {
+          return;
+        }
+
+        if (msg.type === "TIMER_TAKEN_OVER" || msg.takenOver) {
+          const hadLocalSession = Boolean(
+            simpleRunningRef.current ||
+            pomodoroRunningRef.current ||
+            simpleSessionStartedAtRef.current ||
+            pomodoroSessionStartedAtRef.current
+          );
+          if (hadLocalSession) {
+            handleOwnershipLostRef.current?.(
+              msg.active ? msg.activeStudy || null : null,
+              msg.senderOwnerLabel || "Another tab"
+            );
+          } else {
+            setRemoteActiveStudy(
+              msg.active && msg.activeStudy ? withSyncTimestamp(msg.activeStudy) : null
+            );
+          }
+          if (!msg.active) {
+            setTimerConflict(null);
+          }
+          await refreshFromServer();
+          return;
+        }
+
+        if (msg.type === "TIMER_OWNERSHIP_SYNC") {
+          const synced = msg.active && msg.activeStudy ? withSyncTimestamp(msg.activeStudy) : null;
+          setRemoteActiveStudy(synced);
+          if (!msg.active) {
+            setTimerConflict(null);
+            void refreshFromServer();
+          } else if (timerConflictRef.current) {
+            setTimerConflict({
+              mode: synced?.type === "Pomodoro" ? "pomodoro" : "simple",
+              activeStudy: synced,
+            });
+          }
+        }
       });
-    } catch {}
+    } catch {
+      // Ignore BroadcastChannel unavailability.
+    }
     return () => {
       try { channel?.close(); } catch {}
       timerChannelRef.current = null;
     };
   }, [refreshFromServer, userId]);
 
-  const takeOverTimer = useCallback(async (studiedSeconds) => {
-    if (!timerConflict) return { ok: false };
-    const mode = timerConflict.mode;
-    const seconds = Math.max(0, Math.round(Number(studiedSeconds) || 0));
-    const result = await activeStudyRequest("/sessions/active/takeover", {
-      ownerId: timerOwnerIdRef.current,
-      ownerLabel: timerOwnerLabelRef.current,
-      clientId: crypto?.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      studiedSeconds: seconds,
-      subject: selectedSubjectRef.current || "No subject",
-      topic: selectedTopicRef.current || "No topic",
-      type: mode === "pomodoro" ? "Pomodoro" : "Regular Timer",
-    });
-    if (!result.ok) return result;
+  const syncRemoteActiveStudy = useCallback(
+    async ({ force = false } = {}) => {
+      if (!isAuthenticated || !userId || !restoredRef.current) return null;
+      if (typeof navigator !== "undefined" && !navigator.onLine) return null;
+      if (
+        simpleRunningRef.current ||
+        pomodoroRunningRef.current ||
+        simpleStartInFlightRef.current
+      ) {
+        return null;
+      }
+      if (remoteSyncInFlightRef.current) return null;
+      if (!force && Date.now() - lastRemoteSyncAtRef.current < 2500) {
+        return null;
+      }
 
-    setTimerConflict(null);
-    try { timerChannelRef.current?.postMessage({ type: "TIMER_TAKEN_OVER" }); } catch {}
-    await refreshFromServer();
+      remoteSyncInFlightRef.current = true;
+      lastRemoteSyncAtRef.current = Date.now();
+      const epoch = timerEpochRef.current;
 
-    if (mode === "simple") {
-      simpleBaseRef.current = 0;
-      simpleStartedAtRef.current = Date.now();
-      simpleSessionStartedAtRef.current = simpleStartedAtRef.current;
-      setTimerMode("simple");
-      setSimpleSeconds(0);
-      setSimpleRunning(true);
-    } else {
-      pomodoroEndAtRef.current = Date.now() + pomodoroSecondsRef.current * 1000;
-      pomodoroSessionStartedAtRef.current = Date.now();
-      setTimerMode("pomodoro");
-      setPomodoroRunning(true);
+      try {
+        const result = await activeStudyRequest(
+          "/sessions/active",
+          {},
+          "GET",
+          { timeout: 4500 }
+        );
+
+        if (
+          !result.ok ||
+          timerEpochRef.current !== epoch ||
+          simpleRunningRef.current ||
+          pomodoroRunningRef.current
+        ) {
+          return null;
+        }
+
+        if (result.data?.autoResetReason === "MAX_SESSION_DURATION_EXCEEDED") {
+          setRemoteActiveStudy(null);
+          setTimerConflict(null);
+          autoResetExceededTimerRef.current?.(false);
+          return null;
+        }
+
+        const activeStudy = result.data?.activeStudy;
+        if (!activeStudy) {
+          if (remoteActiveStudyRef.current || timerConflictRef.current) {
+            setRemoteActiveStudy(null);
+            setTimerConflict(null);
+            void refreshFromServer();
+          }
+          return null;
+        }
+
+        if (activeStudy.ownerId && activeStudy.ownerId !== timerOwnerIdRef.current) {
+          const elapsed = Number(
+            activeStudy.elapsedSeconds ?? activeStudy.accumulatedSeconds ?? 0
+          ) || 0;
+          if (elapsed > MAX_SESSION_SECONDS) {
+            setRemoteActiveStudy(null);
+            setTimerConflict(null);
+            return null;
+          }
+
+          const normalized = withSyncTimestamp({
+            ...activeStudy,
+            elapsedSeconds: elapsed,
+          });
+
+          // If this tab still holds an orphaned paused local session while another
+          // tab/device now owns the server timer, cleanly yield local state.
+          if (simpleSessionStartedAtRef.current || pomodoroSessionStartedAtRef.current) {
+            handleOwnershipLostRef.current?.(normalized);
+            void refreshFromServer();
+            return normalized;
+          }
+
+          setRemoteActiveStudy(normalized);
+          if (timerConflictRef.current) {
+            setTimerConflict({
+              mode: normalized.type === "Pomodoro" ? "pomodoro" : "simple",
+              activeStudy: normalized,
+            });
+          }
+          return normalized;
+        }
+
+        return null;
+      } finally {
+        remoteSyncInFlightRef.current = false;
+      }
+    },
+    [activeStudyRequest, isAuthenticated, refreshFromServer, userId]
+  );
+
+  useEffect(() => {
+    if (!isAuthenticated || !userId || simpleRunning || pomodoroRunning) {
+      return undefined;
     }
-    return result;
-  }, [activeStudyRequest, refreshFromServer, timerConflict]);
+
+    const handleResumeCheck = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void syncRemoteActiveStudy();
+    };
+
+    window.addEventListener("focus", handleResumeCheck);
+    document.addEventListener("visibilitychange", handleResumeCheck);
+
+    const pollIntervalMs = timerConflict || remoteActiveStudy ? 4000 : 12000;
+    const pollId = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void syncRemoteActiveStudy();
+    }, pollIntervalMs);
+
+    return () => {
+      window.removeEventListener("focus", handleResumeCheck);
+      document.removeEventListener("visibilitychange", handleResumeCheck);
+      window.clearInterval(pollId);
+    };
+  }, [
+    isAuthenticated,
+    pomodoroRunning,
+    remoteActiveStudy,
+    simpleRunning,
+    syncRemoteActiveStudy,
+    timerConflict,
+    userId,
+  ]);
+
+  const takeOverTimer = useCallback(
+    async (options = {}) => {
+      const normalizedOptions =
+        typeof options === "number"
+          ? { action: "restart", studiedSeconds: options, saveFullTime: false }
+          : options || {};
+      const {
+        action = "continue",
+        studiedSeconds = 0,
+        saveFullTime = false,
+      } = normalizedOptions;
+
+      const conflictTarget =
+        timerConflictRef.current?.activeStudy || remoteActiveStudyRef.current;
+      if (!timerConflictRef.current && !conflictTarget) {
+        return { ok: false };
+      }
+
+      clearPendingServerStop();
+      setOwnershipLostNotice(null);
+      if (isMobileNotificationSupported() && action !== "stop_only") {
+        primeMediaSessionForGesture();
+        void requestTimerNotificationPermission().then((allowed) => {
+          if (allowed) setTimerNotificationsAllowed(true);
+        });
+      }
+
+      const mode =
+        timerConflictRef.current?.mode ||
+        (conflictTarget?.type === "Pomodoro" ? "pomodoro" : timerModeRef.current);
+      const seconds = Math.max(0, Math.round(Number(studiedSeconds) || 0));
+
+      const result = await activeStudyRequest("/sessions/active/takeover", {
+        ownerId: timerOwnerIdRef.current,
+        ownerLabel: timerOwnerLabelRef.current,
+        clientId: crypto?.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        action,
+        studiedSeconds: seconds,
+        saveFullTime: Boolean(saveFullTime),
+        subject: selectedSubjectRef.current || "No subject",
+        topic: selectedTopicRef.current || "No topic",
+        type: mode === "pomodoro" ? "Pomodoro" : "Regular Timer",
+      });
+
+      if (!result.ok) {
+        if (
+          result.status === 404 ||
+          (result.status === 409 &&
+            result.data?.code === "MAX_SESSION_DURATION_EXCEEDED")
+        ) {
+          setTimerConflict(null);
+          setRemoteActiveStudy(null);
+          if (result.data?.code === "MAX_SESSION_DURATION_EXCEEDED") {
+            setAutoResetNotice(true);
+          }
+          void refreshFromServer();
+        }
+        return result;
+      }
+
+      const returnedActive = result.data?.activeStudy
+        ? withSyncTimestamp(result.data.activeStudy)
+        : null;
+
+      setTimerConflict(null);
+      setRemoteActiveStudy(null);
+      setOwnershipLostNotice(null);
+      broadcastTimerSync({
+        takenOver: true,
+        action,
+        active: action !== "stop_only",
+        activeStudy: returnedActive,
+      });
+
+      if (result.data?.completedSession) {
+        void refreshFromServer();
+      }
+
+      if (action === "stop_only") {
+        return result;
+      }
+
+      timerEpochRef.current += 1;
+
+      if (action === "continue" && returnedActive) {
+        const nextSubject =
+          returnedActive.subject === "No subject"
+            ? ""
+            : returnedActive.subject || "";
+        const nextTopic =
+          returnedActive.topic === "No topic"
+            ? ""
+            : returnedActive.topic || "";
+        selectedSubjectRef.current = nextSubject;
+        selectedTopicRef.current = nextTopic;
+        setSelectedSubject(nextSubject);
+        setSelectedTopic(nextTopic);
+
+        const elapsed = Number(
+          returnedActive.elapsedSeconds ?? returnedActive.accumulatedSeconds ?? 0
+        ) || 0;
+        const startedAtMs = returnedActive.startedAt
+          ? new Date(returnedActive.startedAt).getTime()
+          : Date.now();
+        const isPomodoroStudy = returnedActive.type === "Pomodoro";
+
+        if (isPomodoroStudy) {
+          const totalStudySeconds = pomodoroSettings.study * 60;
+          const remaining = Math.max(0, totalStudySeconds - elapsed);
+          const endAt = Date.now() + remaining * 1000;
+
+          timerModeRef.current = "pomodoro";
+          pomodoroModeRef.current = "study";
+          pomodoroEndAtRef.current = endAt;
+          pomodoroSessionStartedAtRef.current = startedAtMs;
+          pomodoroRunningRef.current = true;
+          simpleRunningRef.current = false;
+          simpleStartedAtRef.current = null;
+
+          setTimerMode("pomodoro");
+          setPomodoroMode("study");
+          setPomodoroPausedAt(null);
+          setPomodoroSeconds(remaining);
+          setSimpleRunning(false);
+          setTimerNotificationActive(true);
+          setPomodoroRunning(true);
+
+          persistSnapshotNow({
+            timerMode: "pomodoro",
+            selectedSubject: nextSubject,
+            selectedTopic: nextTopic,
+            pomodoroMode: "study",
+            pomodoroRunning: true,
+            pomodoroSeconds: remaining,
+            pomodoroEndAt: endAt,
+            pomodoroSessionStartedAt: startedAtMs,
+            pomodoroPausedAt: null,
+            simpleRunning: false,
+          });
+
+          if (remaining <= 0) {
+            completePomodoroRef.current();
+          }
+        } else {
+          const now = Date.now();
+          timerModeRef.current = "simple";
+          simpleBaseRef.current = elapsed;
+          simpleStartedAtRef.current = now;
+          simpleSessionStartedAtRef.current = startedAtMs;
+          simpleRunningRef.current = true;
+          pomodoroRunningRef.current = false;
+          pomodoroEndAtRef.current = null;
+
+          setTimerMode("simple");
+          setSimplePausedAt(null);
+          setSimpleSeconds(elapsed);
+          setPomodoroRunning(false);
+          setTimerNotificationActive(true);
+          setSimpleRunning(true);
+
+          persistSnapshotNow({
+            timerMode: "simple",
+            selectedSubject: nextSubject,
+            selectedTopic: nextTopic,
+            simpleRunning: true,
+            simpleSeconds: elapsed,
+            simpleBase: elapsed,
+            simpleStartedAt: now,
+            simpleSessionStartedAt: startedAtMs,
+            simplePausedAt: null,
+            pomodoroRunning: false,
+          });
+        }
+
+        return result;
+      }
+
+      // action === "restart": start a fresh session on this device
+      if (mode === "pomodoro") {
+        const studySeconds = pomodoroSettings.study * 60;
+        const endAt = Date.now() + studySeconds * 1000;
+        const startedAtMs = Date.now();
+
+        timerModeRef.current = "pomodoro";
+        pomodoroModeRef.current = "study";
+        pomodoroEndAtRef.current = endAt;
+        pomodoroSessionStartedAtRef.current = startedAtMs;
+        pomodoroRunningRef.current = true;
+        simpleRunningRef.current = false;
+        simpleStartedAtRef.current = null;
+
+        setTimerMode("pomodoro");
+        setPomodoroMode("study");
+        setPomodoroPausedAt(null);
+        setPomodoroSeconds(studySeconds);
+        setSimpleRunning(false);
+        setTimerNotificationActive(true);
+        setPomodoroRunning(true);
+
+        persistSnapshotNow({
+          timerMode: "pomodoro",
+          pomodoroMode: "study",
+          pomodoroRunning: true,
+          pomodoroSeconds: studySeconds,
+          pomodoroEndAt: endAt,
+          pomodoroSessionStartedAt: startedAtMs,
+          pomodoroPausedAt: null,
+          simpleRunning: false,
+        });
+      } else {
+        const now = Date.now();
+        timerModeRef.current = "simple";
+        simpleBaseRef.current = 0;
+        simpleStartedAtRef.current = now;
+        simpleSessionStartedAtRef.current = now;
+        simpleRunningRef.current = true;
+        pomodoroRunningRef.current = false;
+        pomodoroEndAtRef.current = null;
+
+        setTimerMode("simple");
+        setSimplePausedAt(null);
+        setSimpleSeconds(0);
+        setPomodoroRunning(false);
+        setTimerNotificationActive(true);
+        setSimpleRunning(true);
+
+        persistSnapshotNow({
+          timerMode: "simple",
+          simpleRunning: true,
+          simpleSeconds: 0,
+          simpleBase: 0,
+          simpleStartedAt: now,
+          simpleSessionStartedAt: now,
+          simplePausedAt: null,
+          pomodoroRunning: false,
+        });
+      }
+
+      return result;
+    },
+    [
+      activeStudyRequest,
+      broadcastTimerSync,
+      persistSnapshotNow,
+      pomodoroSettings.study,
+      refreshFromServer,
+    ]
+  );
+
+  const openTimerConflict = useCallback((study = null) => {
+    const target = withSyncTimestamp(study || remoteActiveStudyRef.current);
+    if (!target) return;
+    setTimerConflict({
+      mode: target.type === "Pomodoro" ? "pomodoro" : "simple",
+      activeStudy: target,
+    });
+  }, []);
 
   const dismissTimerConflict = useCallback(() => setTimerConflict(null), []);
 
@@ -1822,11 +2429,21 @@ export function TimerProvider({ children }) {
 
     heartbeatActiveStudy();
 
+    const handleVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        heartbeatActiveStudy();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
     const heartbeatInterval = window.setInterval(() => {
       heartbeatActiveStudy();
     }, 8000);
 
-    return () => window.clearInterval(heartbeatInterval);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.clearInterval(heartbeatInterval);
+    };
   }, [heartbeatActiveStudy, pomodoroRunning, simpleRunning]);
 
   /*
@@ -2053,19 +2670,45 @@ export function TimerProvider({ children }) {
             setRestoring(false);
             return;
           }
+          const normalized = withSyncTimestamp({ ...activeStudy, elapsedSeconds: elapsed });
+          setRemoteActiveStudy(normalized);
           setTimerConflict({
-            mode: activeStudy.type === "Pomodoro" ? "pomodoro" : "simple",
-            activeStudy: { ...activeStudy, elapsedSeconds: elapsed },
+            mode: normalized.type === "Pomodoro" ? "pomodoro" : "simple",
+            activeStudy: normalized,
           });
+          setTimerNotificationActive(false);
+          updateMediaSessionState({ active: false });
+          void closeTimerNotification(timerOwnerIdRef.current);
+          simpleRunningRef.current = false;
+          pomodoroRunningRef.current = false;
           setSimpleRunning(false);
           setPomodoroRunning(false);
           simpleStartedAtRef.current = null;
+          simpleSessionStartedAtRef.current = null;
+          simpleBaseRef.current = 0;
+          setSimpleSeconds(0);
+          setSimplePausedAt(null);
           pomodoroEndAtRef.current = null;
+          pomodoroSessionStartedAtRef.current = null;
+          setPomodoroPausedAt(null);
+          persistSnapshotNow({
+            simpleRunning: false,
+            simpleSeconds: 0,
+            simpleBase: 0,
+            simpleStartedAt: null,
+            simpleSessionStartedAt: null,
+            simplePausedAt: null,
+            pomodoroRunning: false,
+            pomodoroEndAt: null,
+            pomodoroSessionStartedAt: null,
+            pomodoroPausedAt: null,
+          });
           setRestoring(false);
           return;
         }
 
         if (activeStudy) {
+          setRemoteActiveStudy(null);
           const elapsed =
             Number(
               activeStudy.elapsedSeconds ??
@@ -2175,6 +2818,7 @@ export function TimerProvider({ children }) {
   }, [
     activeStudyRequest,
     isAuthenticated,
+    persistSnapshotNow,
     pomodoroSettings.study,
     startActivePomodoroStudy,
     startActiveSimpleStudy,
@@ -2190,6 +2834,9 @@ export function TimerProvider({ children }) {
     timerEpochRef.current += 1;
     restoredRef.current = false;
     clearPendingServerStop();
+    setTimerConflict(null);
+    setRemoteActiveStudy(null);
+    setOwnershipLostNotice(null);
     setTimerNotificationActive(false);
     updateMediaSessionState({ active: false });
     void closeTimerNotification(timerOwnerIdRef.current);
@@ -2236,8 +2883,12 @@ export function TimerProvider({ children }) {
       restoring,
       isRunning,
       timerConflict,
+      remoteActiveStudy,
+      openTimerConflict,
       takeOverTimer,
       dismissTimerConflict,
+      ownershipLostNotice,
+      dismissOwnershipLostNotice,
       autoResetNotice,
       dismissAutoResetNotice,
     }),
@@ -2246,13 +2897,17 @@ export function TimerProvider({ children }) {
       changeTimerMode,
       completedPomodoros,
       dismissAutoResetNotice,
+      dismissOwnershipLostNotice,
       dismissTimerConflict,
       handleSubjectChange,
       isRunning,
+      openTimerConflict,
+      ownershipLostNotice,
       pausePomodoro,
       pauseSimpleTimer,
       pomodoroMode,
       pomodoroRunning,
+      remoteActiveStudy,
       resetPomodoro,
       resetSimpleTimer,
       restoring,
