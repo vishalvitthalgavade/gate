@@ -712,13 +712,13 @@ main .bg-gradient-to-r.from-purple-500 {
   width: 272px !important;
 }
 .gate-sidebar > div:first-child {
-  padding: 22px 18px !important;
+  padding: 18px 16px !important;
 }
 .gate-sidebar nav {
-  padding: 14px !important;
+  padding: 12px 14px !important;
 }
 .gate-sidebar nav a {
-  min-height: 44px;
+  min-height: 40px;
   font-size: 13px;
 }
 .gate-sidebar nav a.bg-purple-600 {
@@ -1192,6 +1192,7 @@ html.dark .gate-skeleton::after {
   }
 
   .gate-sidebar-countdown,
+  .gate-sidebar-daily-goal,
   .gate-sidebar-theme-toggle,
   .gate-sidebar-logout,
   .gate-sidebar-footer-label {
