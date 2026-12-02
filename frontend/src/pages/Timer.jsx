@@ -675,7 +675,7 @@ const SimpleTimerDigits = memo(function SimpleTimerDigits({
   );
 });
 
-const SimpleSaveButton = memo(function SimpleSaveButton({ onSave }) {
+const SimpleSaveButton = memo(function SimpleSaveButton({ onSave, isFullscreen }) {
   const { simpleSeconds } = useTimerTick();
 
   return (
@@ -683,7 +683,11 @@ const SimpleSaveButton = memo(function SimpleSaveButton({ onSave }) {
       type="button"
       onClick={onSave}
       disabled={simpleSeconds === 0}
-      className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-slate-200 px-4 py-3 text-sm font-semibold text-slate-900 transition hover:bg-slate-300 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-800 dark:text-white dark:hover:bg-zinc-700 sm:px-5"
+      className={`flex min-h-12 items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 sm:px-5 ${
+        isFullscreen
+          ? "border border-zinc-800 bg-zinc-900 text-white hover:bg-zinc-800"
+          : "bg-slate-200 text-slate-900 hover:bg-slate-300 dark:bg-zinc-800 dark:text-white dark:hover:bg-zinc-700"
+      }`}
     >
       <Square size={18} />
       Save
@@ -784,10 +788,15 @@ function Timer() {
   });
   const timerCardRef = useRef(null);
   const wakeLockRef = useRef(null);
+  const usedNativeFullscreenRef = useRef(false);
   const keepScreenOnRef = useRef(keepScreenOn);
+  const isFullscreenRef = useRef(isFullscreen);
   useEffect(() => {
     keepScreenOnRef.current = keepScreenOn;
   }, [keepScreenOn]);
+  useEffect(() => {
+    isFullscreenRef.current = isFullscreen;
+  }, [isFullscreen]);
   const [remoteContinuing, setRemoteContinuing] = useState(false);
   const wakeLockSupported = typeof navigator !== "undefined" && "wakeLock" in navigator;
 
@@ -820,17 +829,55 @@ function Timer() {
     }
   }
 
-  async function toggleFullscreen() {
+  function getNativeFullscreenElement() {
+    if (typeof document === "undefined") return null;
+    return document.fullscreenElement || document.webkitFullscreenElement || null;
+  }
+
+  async function exitFullscreenMode() {
+    usedNativeFullscreenRef.current = false;
+    setIsFullscreen(false);
     try {
-      if (!document.fullscreenElement) {
-        const timerCard = timerCardRef.current;
-        if (!timerCard?.requestFullscreen) return;
-        await timerCard.requestFullscreen();
-      } else {
+      if (document.fullscreenElement && document.exitFullscreen) {
         await document.exitFullscreen();
+      } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+        await document.webkitExitFullscreen();
       }
     } catch (error) {
-      console.error("Fullscreen error:", error);
+      console.warn("Exit fullscreen error:", error);
+    }
+  }
+
+  async function toggleFullscreen() {
+    if (getNativeFullscreenElement() || isFullscreenRef.current) {
+      await exitFullscreenMode();
+      return;
+    }
+
+    // Activate pure-black fullscreen immediately so mobile Safari / PWAs without
+    // Fullscreen API support still enter a full-viewport black focus screen.
+    setIsFullscreen(true);
+    usedNativeFullscreenRef.current = false;
+
+    const timerCard = timerCardRef.current;
+    if (!timerCard) return;
+
+    try {
+      if (typeof timerCard.requestFullscreen === "function") {
+        try {
+          await timerCard.requestFullscreen({ navigationUI: "hide" });
+        } catch {
+          await timerCard.requestFullscreen();
+        }
+        usedNativeFullscreenRef.current = Boolean(getNativeFullscreenElement());
+      } else if (typeof timerCard.webkitRequestFullscreen === "function") {
+        await timerCard.webkitRequestFullscreen();
+        usedNativeFullscreenRef.current = Boolean(getNativeFullscreenElement());
+      }
+    } catch (error) {
+      // Keep fallback pure-black fullscreen active if native fullscreen is blocked.
+      usedNativeFullscreenRef.current = false;
+      console.warn("Native fullscreen unavailable, using fallback:", error);
     }
   }
 
@@ -870,7 +917,7 @@ function Timer() {
   async function toggleKeepScreenOn() {
     if (keepScreenOn) {
       setKeepScreenOn(false);
-      if (!document.fullscreenElement) {
+      if (!getNativeFullscreenElement() && !isFullscreenRef.current) {
         await releaseScreenWakeLock();
       }
     } else {
@@ -891,31 +938,68 @@ function Timer() {
   }
 
   useEffect(() => {
-    async function handleFullscreenChange() {
-      const fullscreen = Boolean(document.fullscreenElement);
-      setIsFullscreen(fullscreen);
+    if (typeof document === "undefined") return undefined;
+    document.documentElement.classList.toggle("gate-timer-fs", isFullscreen);
 
-      if (fullscreen || keepScreenOnRef.current) {
-        await requestScreenWakeLock();
-      } else {
-        await releaseScreenWakeLock();
+    if (isFullscreen || keepScreenOnRef.current) {
+      void requestScreenWakeLock();
+    } else {
+      void releaseScreenWakeLock();
+    }
+
+    return () => {
+      document.documentElement.classList.remove("gate-timer-fs");
+    };
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    async function handleFullscreenChange() {
+      const nativeActive = Boolean(
+        document.fullscreenElement || document.webkitFullscreenElement
+      );
+      if (nativeActive) {
+        usedNativeFullscreenRef.current = true;
+        setIsFullscreen(true);
+      } else if (usedNativeFullscreenRef.current) {
+        usedNativeFullscreenRef.current = false;
+        setIsFullscreen(false);
       }
     }
 
     async function handleVisibilityChange() {
       // Browsers can release a Wake Lock when the document becomes hidden.
       // Re-acquire it when the fullscreen or keep-awake timer becomes visible again.
-      if (!document.hidden && (document.fullscreenElement || keepScreenOnRef.current)) {
+      if (
+        !document.hidden &&
+        (document.fullscreenElement ||
+          document.webkitFullscreenElement ||
+          isFullscreenRef.current ||
+          keepScreenOnRef.current)
+      ) {
         await requestScreenWakeLock();
       }
     }
 
+    function handleEscapeKey(event) {
+      if (event.key === "Escape" && isFullscreenRef.current && !getNativeFullscreenElement()) {
+        usedNativeFullscreenRef.current = false;
+        setIsFullscreen(false);
+      }
+    }
+
     document.addEventListener("fullscreenchange", handleFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("keydown", handleEscapeKey);
 
     return () => {
       document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("keydown", handleEscapeKey);
+      if (document.fullscreenElement && document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      }
       releaseScreenWakeLock();
     };
   }, []);
@@ -1171,26 +1255,28 @@ function Timer() {
 
         <div
           ref={timerCardRef}
-          className={`relative rounded-2xl border border-slate-200 bg-white shadow-2xl transition-all duration-300 dark:border-zinc-800 dark:bg-zinc-900/50 ${
-            isRunning ? "gate-timer-card-live" : ""
-          } ${
+          className={
             isFullscreen
-              ? "flex min-h-screen w-full items-center justify-center overflow-auto rounded-none border-0 bg-black p-4 text-white sm:p-8"
-              : "p-5 sm:p-8"
-          }`}
+              ? "gate-timer-fullscreen flex w-full items-center justify-center bg-black text-white"
+              : `relative rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl transition-all duration-300 dark:border-zinc-800 dark:bg-zinc-900/50 sm:p-8 ${
+                  isRunning ? "gate-timer-card-live" : ""
+                }`
+          }
         >
-          <div className="absolute inset-x-3 top-3 z-20 flex flex-wrap items-center justify-between gap-2 sm:inset-x-4 sm:top-4">
-            <span
-              className={`hidden items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium sm:inline-flex ${
-                isFullscreen
-                  ? "border-zinc-800 bg-zinc-900/80 text-zinc-300"
-                  : "border-slate-200 bg-slate-50 text-slate-600 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-400"
-              }`}
-              title="Timers running longer than 10 hours reset to 0 automatically"
-            >
-              <ShieldCheck size={14} className="text-purple-500 dark:text-purple-400" />
-              10h auto-stop guard
-            </span>
+          <div
+            className={`absolute inset-x-3 z-20 flex flex-wrap items-center justify-between gap-2 sm:inset-x-4 ${
+              isFullscreen ? "top-4 sm:top-5" : "top-3 sm:top-4"
+            }`}
+          >
+            {!isFullscreen && (
+              <span
+                className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-400 sm:inline-flex"
+                title="Timers running longer than 10 hours reset to 0 automatically"
+              >
+                <ShieldCheck size={14} className="text-purple-500 dark:text-purple-400" />
+                10h auto-stop guard
+              </span>
+            )}
 
             <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
               {wakeLockSupported && (
@@ -1203,7 +1289,7 @@ function Timer() {
                     keepScreenOn
                       ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                       : isFullscreen
-                        ? "border-zinc-700 bg-zinc-900/80 text-zinc-300 hover:text-white"
+                        ? "border-zinc-800 bg-zinc-950/90 text-zinc-300 hover:text-white"
                         : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-300 dark:hover:text-white"
                   }`}
                 >
@@ -1221,7 +1307,7 @@ function Timer() {
                   zenMode
                     ? "border-purple-500/60 bg-purple-600/15 text-purple-700 dark:text-purple-300"
                     : isFullscreen
-                      ? "border-zinc-700 bg-zinc-900/80 text-zinc-300 hover:text-white"
+                      ? "border-zinc-800 bg-zinc-950/90 text-zinc-300 hover:text-white"
                       : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-300 dark:hover:text-white"
                 }`}
               >
@@ -1235,7 +1321,7 @@ function Timer() {
                 title={isFullscreen ? "Exit fullscreen" : "Fullscreen timer"}
                 className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold backdrop-blur transition hover:border-purple-500/50 ${
                   isFullscreen
-                    ? "border-zinc-700 bg-zinc-900/80 text-zinc-200 hover:bg-zinc-800 hover:text-white"
+                    ? "border-zinc-800 bg-zinc-950/90 text-zinc-200 hover:bg-zinc-900 hover:text-white"
                     : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-300 dark:hover:text-white"
                 }`}
               >
@@ -1326,12 +1412,16 @@ function Timer() {
                     </button>
                   )}
 
-                  <SimpleSaveButton onSave={stopSimpleTimer} />
+                  <SimpleSaveButton onSave={stopSimpleTimer} isFullscreen={isFullscreen} />
 
                   <button
                     type="button"
                     onClick={resetSimpleTimer}
-                    className="col-span-2 flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-200 active:scale-[0.98] dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white sm:col-span-1 sm:px-5"
+                    className={`col-span-2 flex min-h-11 items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition active:scale-[0.98] sm:col-span-1 sm:px-5 ${
+                      isFullscreen
+                        ? "border-zinc-800 bg-zinc-950 text-zinc-200 hover:bg-zinc-900 hover:text-white"
+                        : "border-slate-300 text-slate-700 hover:bg-slate-200 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white"
+                    }`}
                   >
                     <RotateCcw size={18} />
                     Reset
@@ -1343,7 +1433,13 @@ function Timer() {
             {timerMode === "pomodoro" && (
               <div className="w-full pt-12 text-center sm:pt-10">
                 <div className="mb-4 flex items-center justify-center gap-2">
-                  <span className="rounded-full bg-purple-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-purple-600 dark:text-purple-400">
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wider ${
+                      isFullscreen
+                        ? "bg-purple-500/20 text-purple-300"
+                        : "bg-purple-500/10 text-purple-600 dark:text-purple-400"
+                    }`}
+                  >
                     {pomodoroMode === "study"
                       ? "🎯 Focus"
                       : pomodoroMode === "shortBreak"
@@ -1394,7 +1490,11 @@ function Timer() {
                   <button
                     type="button"
                     onClick={skipPomodoro}
-                    className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-slate-200 px-5 py-3 text-sm font-semibold text-slate-900 transition hover:bg-slate-300 dark:bg-zinc-800 dark:text-white dark:hover:bg-zinc-700"
+                    className={`flex min-h-12 items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold transition ${
+                      isFullscreen
+                        ? "border border-zinc-800 bg-zinc-900 text-white hover:bg-zinc-800"
+                        : "bg-slate-200 text-slate-900 hover:bg-slate-300 dark:bg-zinc-800 dark:text-white dark:hover:bg-zinc-700"
+                    }`}
                   >
                     <SkipForward size={18} />
                     Skip
@@ -1403,14 +1503,19 @@ function Timer() {
                   <button
                     type="button"
                     onClick={resetPomodoro}
-                    className="col-span-2 flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-200 active:scale-[0.98] dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white sm:col-span-1 sm:px-5"
+                    className={`col-span-2 flex min-h-11 items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition active:scale-[0.98] sm:col-span-1 sm:px-5 ${
+                      isFullscreen
+                        ? "border-zinc-800 bg-zinc-950 text-zinc-200 hover:bg-zinc-900 hover:text-white"
+                        : "border-slate-300 text-slate-700 hover:bg-slate-200 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white"
+                    }`}
                   >
                     <RotateCcw size={18} />
                     Reset
                   </button>
                 </div>
 
-                <div className="mt-6 border-t border-slate-200 pt-5 dark:border-zinc-800 sm:mt-8 sm:pt-6">
+                {!isFullscreen && (
+                  <div className="mt-6 border-t border-slate-200 pt-5 dark:border-zinc-800 sm:mt-8 sm:pt-6">
                   <button
                     type="button"
                     onClick={() => setShowSettings(!showSettings)}
@@ -1489,7 +1594,8 @@ function Timer() {
                       </div>
                     </div>
                   )}
-                </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

@@ -1304,3 +1304,62 @@ html.dark .gate-skeleton::after {
     padding: .45rem .6rem !important;
   }
 }
+
+/* =========================================================
+   True Pure-Black Fullscreen Timer (Desktop + Mobile/iOS)
+   ========================================================= */
+html.gate-timer-fs,
+html.gate-timer-fs body,
+html.gate-timer-fs #root {
+  background: #000000 !important;
+  background-color: #000000 !important;
+  overflow: hidden !important;
+  height: 100% !important;
+}
+
+html.gate-timer-fs .gate-page-enter {
+  animation: none !important;
+  transform: none !important;
+}
+
+html.gate-timer-fs .gate-mobile-header,
+html.gate-timer-fs .gate-mobile-bottom-nav,
+html.gate-timer-fs .gate-sidebar {
+  display: none !important;
+}
+
+.gate-timer-fullscreen,
+.gate-timer-fullscreen:fullscreen,
+.gate-timer-fullscreen:-webkit-full-screen {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 9999 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  min-height: 100dvh !important;
+  max-height: 100dvh !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: #000000 !important;
+  background-color: #000000 !important;
+  color: #ffffff !important;
+  overflow-y: auto !important;
+  padding:
+    max(16px, env(safe-area-inset-top, 16px))
+    max(16px, env(safe-area-inset-right, 16px))
+    max(16px, env(safe-area-inset-bottom, 16px))
+    max(16px, env(safe-area-inset-left, 16px)) !important;
+}
+
+.gate-timer-fullscreen::before {
+  display: none !important;
+}
+
+.gate-timer-fullscreen::backdrop,
+:fullscreen::backdrop,
+:-webkit-full-screen::backdrop {
+  background: #000000 !important;
+  background-color: #000000 !important;
+}
