@@ -29,7 +29,6 @@ import {
   useTimerTick,
 } from "../context/TimerContext";
 import CustomSelect from "../components/CustomSelect";
-import ConfirmDialog from "../components/ConfirmDialog";
 
 const TARGET_GOAL_OPTIONS = [
   { label: "Open", minutes: 0 },
@@ -1498,16 +1497,6 @@ function Timer() {
 
         <MotivationalQuoteSection isDark={isDark} />
       </div>
-
-      <ConfirmDialog
-        open={Boolean(takeoverError)}
-        title="Timer takeover unavailable"
-        message={takeoverError}
-        confirmText="Got it"
-        cancelText="Close"
-        onConfirm={() => setTakeoverError("")}
-        onCancel={() => setTakeoverError("")}
-      />
     </div>
   );
 }

@@ -1,5 +1,19 @@
 import { lazy } from "react";
 
+export function isChunkLoadError(error) {
+  const message = String(error?.message || "");
+  const name = String(error?.name || "");
+  return (
+    name === "ChunkLoadError" ||
+    /Loading chunk [\d]+ failed/i.test(message) ||
+    /Failed to fetch dynamically imported module/i.test(message) ||
+    /Importing a module script failed/i.test(message) ||
+    /error loading dynamically imported module/i.test(message)
+  );
+}
+
+const RETRY_STORAGE_KEY = "gate-lazy-chunk-retry-at";
+
 const loaders = {
   "/": () => import("../pages/Dashboard"),
   "/timer": () => import("../pages/Timer"),
@@ -17,6 +31,30 @@ const loaders = {
 
 const prefetched = new Set();
 
+function lazyWithRetry(path) {
+  const loader = loaders[path];
+  return lazy(async () => {
+    try {
+      return await loader();
+    } catch (error) {
+      prefetched.delete(path);
+      if (isChunkLoadError(error) && typeof window !== "undefined") {
+        try {
+          const lastRetry = Number(sessionStorage.getItem(RETRY_STORAGE_KEY) || 0);
+          if (!lastRetry || Date.now() - lastRetry > 15000) {
+            sessionStorage.setItem(RETRY_STORAGE_KEY, String(Date.now()));
+            window.location.reload();
+            return new Promise(() => {});
+          }
+        } catch {
+          // Fall through so ErrorBoundary renders the recovery card.
+        }
+      }
+      throw error;
+    }
+  });
+}
+
 export function prefetchRoute(path) {
   const loader = loaders[path];
   if (!loader || prefetched.has(path)) return;
@@ -26,15 +64,15 @@ export function prefetchRoute(path) {
   });
 }
 
-export const LazyDashboard = lazy(loaders["/"]);
-export const LazyTimer = lazy(loaders["/timer"]);
-export const LazyHeatmap = lazy(loaders["/heatmap"]);
-export const LazySyllabus = lazy(loaders["/syllabus"]);
-export const LazyHistory = lazy(loaders["/history"]);
-export const LazyStatistics = lazy(loaders["/statistics"]);
-export const LazyLeaderboard = lazy(loaders["/leaderboard"]);
-export const LazySettings = lazy(loaders["/settings"]);
-export const LazyLogin = lazy(loaders["/login"]);
-export const LazySignup = lazy(loaders["/signup"]);
-export const LazyAdminLogin = lazy(loaders["/admin/login"]);
-export const LazyAdminDashboard = lazy(loaders["/admin"]);
+export const LazyDashboard = lazyWithRetry("/");
+export const LazyTimer = lazyWithRetry("/timer");
+export const LazyHeatmap = lazyWithRetry("/heatmap");
+export const LazySyllabus = lazyWithRetry("/syllabus");
+export const LazyHistory = lazyWithRetry("/history");
+export const LazyStatistics = lazyWithRetry("/statistics");
+export const LazyLeaderboard = lazyWithRetry("/leaderboard");
+export const LazySettings = lazyWithRetry("/settings");
+export const LazyLogin = lazyWithRetry("/login");
+export const LazySignup = lazyWithRetry("/signup");
+export const LazyAdminLogin = lazyWithRetry("/admin/login");
+export const LazyAdminDashboard = lazyWithRetry("/admin");

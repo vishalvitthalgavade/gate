@@ -110,6 +110,12 @@ export function getRemoteElapsedSeconds(study, nowMs = Date.now()) {
   return Math.min(MAX_SESSION_SECONDS, base + delta);
 }
 
+function toSafeIsoString(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
 function loadSavedTimer(userId, ownerId) {
   try {
     const raw = localStorage.getItem(TIMER_STORAGE_KEY);
@@ -633,9 +639,7 @@ export function TimerProvider({ children }) {
         topic: selectedTopicRef.current || "No topic",
         type: "Regular Timer",
         accumulatedSeconds: simpleBaseRef.current,
-        startedAt: simpleSessionStartedAtRef.current
-          ? new Date(simpleSessionStartedAtRef.current).toISOString()
-          : null,
+        startedAt: toSafeIsoString(simpleSessionStartedAtRef.current),
         ownerId: timerOwnerIdRef.current,
         ownerLabel: timerOwnerLabelRef.current,
       }
@@ -660,9 +664,7 @@ export function TimerProvider({ children }) {
         topic: selectedTopicRef.current || "No topic",
         type: "Pomodoro",
         accumulatedSeconds: getPomodoroElapsedSeconds(),
-        startedAt: pomodoroSessionStartedAtRef.current
-          ? new Date(pomodoroSessionStartedAtRef.current).toISOString()
-          : null,
+        startedAt: toSafeIsoString(pomodoroSessionStartedAtRef.current),
         ownerId: timerOwnerIdRef.current,
         ownerLabel: timerOwnerLabelRef.current,
       }
@@ -1150,9 +1152,7 @@ export function TimerProvider({ children }) {
       save: true,
       duration: finalSeconds,
       type: "Regular Timer",
-      startedAt: sessionStartedAt
-        ? new Date(sessionStartedAt).toISOString()
-        : null,
+      startedAt: toSafeIsoString(sessionStartedAt),
     });
     if (stopResult?.ok) await refreshFromServer();
     return stopResult;
@@ -1405,9 +1405,7 @@ export function TimerProvider({ children }) {
     setPomodoroRunning(false);
     pomodoroEndAtRef.current = null;
     const completedMode = pomodoroModeRef.current;
-    const startedAtIso = pomodoroSessionStartedAtRef.current
-      ? new Date(pomodoroSessionStartedAtRef.current).toISOString()
-      : null;
+    const startedAtIso = toSafeIsoString(pomodoroSessionStartedAtRef.current);
     pomodoroSessionStartedAtRef.current = null;
 
     let nextMode = "study";
@@ -1573,9 +1571,7 @@ export function TimerProvider({ children }) {
             save: true,
             duration: studiedSeconds,
             type: "Pomodoro",
-            startedAt: sessionStartedAt
-              ? new Date(sessionStartedAt).toISOString()
-              : null,
+            startedAt: toSafeIsoString(sessionStartedAt),
           });
           if (result?.ok) await refreshFromServer();
         }
